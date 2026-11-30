@@ -1,0 +1,44 @@
+# «Эс» — помощник памяти для пожилых и их семей
+
+PWA: тест «Нарисуй часы» с ИИ-разбором, ежедневные занятия, Индекс «Эс» относительно личной нормы,
+наблюдения семьи, напоминания, SOS, карточка «Если я потерялся», отчёт для врача.
+
+Источник требований — [`docs/TZ.md`](docs/TZ.md). Ход работ — [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
+## Структура
+
+```
+backend/   FastAPI (Python 3.12), SQLAlchemy 2.0 async, Alembic
+frontend/  React + Vite + TypeScript (PWA)
+ml/        обучение CNN для цифр (отдельный venv)
+docs/      ТЗ, прогресс, вопросы, сценарий демо
+scripts/   check.sh — все проверки, clean_check.sh — проверка на свежем клоне
+```
+
+## Локальный запуск (Mac, Apple Silicon)
+
+```bash
+brew install python@3.12 node@22 ffmpeg postgresql@16
+
+# Бэкенд
+cd backend
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env          # заполнить DATABASE_URL (и TEST_DATABASE_URL для интеграционных тестов)
+uvicorn app.main:app --reload --port 8000
+# http://localhost:8000/api/health, документация API — http://localhost:8000/docs
+```
+
+## Проверки
+
+```bash
+./scripts/check.sh            # ruff, pytest, а для фронтенда — lint, typecheck, test, build
+./scripts/clean_check.sh      # то же на свежем клоне закоммиченного HEAD
+```
+
+Интеграционные тесты API идут, если задан `TEST_DATABASE_URL` (переменная окружения или строка в `backend/.env`),
+иначе пропускаются.
+
+## Переменные окружения
+
+Полный список — `backend/.env.example` (ТЗ 14.1). Секреты только в `.env`, в репозиторий не коммитятся.
