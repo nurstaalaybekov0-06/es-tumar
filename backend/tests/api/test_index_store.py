@@ -161,3 +161,37 @@ async def test_baseline_reset_owner_only(env) -> None:
     ) == [(0,)]
     snap = await sql(url, "select value, baseline_ready from index_snapshots where recipient_id = :r", r=rid)
     assert snap == [(None, False)]
+
+
+async def test_run_rules_creates_one_decline_alert_and_respects_spam(env) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from app.config import database_connect_args
+    from app.services.index.store import run_rules
+
+    c, url = env
+    rid, _ = await device_for(c, OWNER)
+    today = NOW.date()
+    for i in range(42):  # снижение: 55 дней нормы уже позади, последние 6 недель — с 100 до ~78
+        await sql(
+            url,
+            "insert into index_snapshots (recipient_id, day, value, domains, metrics_used, baseline_ready) "
+            "values (:r, :d, :v, '{}', '{}', true)",
+            r=rid,
+            d=today - timedelta(days=41 - i),
+            v=100 - 22 * (i + 1) / 42,
+        )
+    engine = create_async_engine(url, connect_args=database_connect_args(url))
+    maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with maker() as s:
+        first = await run_rules(s, uuid.UUID(rid), today)
+        await s.commit()
+        second = await run_rules(s, uuid.UUID(rid), today)
+        await s.commit()
+    await engine.dispose()
+    assert [a.kind for a in first] == ["decline"]
+    assert first[0].payload["rule"] in {"R1", "R2"}
+    assert second == []  # защита от спама: не чаще раза в 14 дней
+    assert await sql(
+        url, "select count(*) from alerts where recipient_id = :r and kind = 'decline'", r=rid
+    ) == [(1,)]

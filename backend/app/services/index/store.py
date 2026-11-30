@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, false, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import Alert, CareRecipient, ClockTest, ElderSession, GameResult, IndexSnapshot
 from app.models import Baseline as BaselineRow
-from app.models import CareRecipient, ClockTest, ElderSession, GameResult, IndexSnapshot
-from app.services.index.baseline import Observation
+from app.services.index import rules
+from app.services.index.baseline import Observation, baseline_for
 from app.services.index.compute import Snapshot, compute_snapshot
+from app.services.index.registry import REGISTRY
 
 
 def _log(value: object) -> float | None:
@@ -132,3 +134,55 @@ def today_for(recipient: CareRecipient, now: datetime) -> date:
 async def reset_baseline(session: AsyncSession, recipient: CareRecipient, now: datetime) -> None:
     recipient.baseline_reset_at = now
     await session.execute(delete(BaselineRow).where(BaselineRow.recipient_id == recipient.id))
+
+
+async def run_rules(session: AsyncSession, recipient_id: uuid.UUID, day: date) -> list[Alert]:
+    """Правила R1–R3, R5 за день D; новые тревоги сохраняются (Telegram — в задаче 4.3). ТЗ 8.6.6."""
+    recipient = await session.get(CareRecipient, recipient_id)
+    if recipient is None:
+        return []
+    window_start = day - timedelta(days=rules.R2_WINDOW_DAYS + 7)
+    rows = await session.execute(
+        select(IndexSnapshot.day, IndexSnapshot.value).where(
+            IndexSnapshot.recipient_id == recipient_id,
+            IndexSnapshot.day >= window_start,
+            IndexSnapshot.day <= day,
+        )
+    )
+    snapshots = {d: v for d, v in rows}
+    obs = await load_observations(session, recipient)
+    clock = [o for o in obs.get("clock_total", []) if o.day <= day]
+    orientation = [o for o in obs.get("orientation_score", []) if o.day <= day]
+    clock_baseline = baseline_for(REGISTRY["clock_total"], clock, as_of=day)
+    orientation_baseline = baseline_for(REGISTRY["orientation_score"], orientation, as_of=day)
+    tz = ZoneInfo(recipient.timezone)
+    recent = await session.execute(
+        select(Alert.kind, Alert.created_at).where(
+            Alert.recipient_id == recipient_id,
+            Alert.kind.in_(("decline", "clock_drop")),
+            Alert.created_at >= datetime.combine(day - timedelta(days=rules.SPAM_DAYS), time.min, tzinfo=tz),
+        )
+    )
+    recent_alerts = [(kind, created.astimezone(tz).date()) for kind, created in recent]
+    hits = rules.evaluate_rules(
+        day,
+        snapshots,
+        clock=clock,
+        clock_baseline=clock_baseline,
+        orientation=orientation,
+        orientation_baseline=orientation_baseline,
+        education_years=recipient.education_years,
+        reads_writes=recipient.reads_writes,
+        recent_alerts=recent_alerts,
+    )
+    created: list[Alert] = []
+    for hit in hits:
+        alert = Alert(
+            recipient_id=recipient_id,
+            kind=hit.kind,
+            severity=hit.severity,
+            payload={"rule": hit.rule, "day": day.isoformat(), **hit.payload},
+        )
+        session.add(alert)
+        created.append(alert)
+    return created
