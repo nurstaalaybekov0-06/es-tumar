@@ -65,7 +65,7 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
     <article
       className={cn(
         "grid gap-8 py-4 [grid-template-areas:'head'_'draw'_'find'_'proc'_'act']",
-        "lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-x-12 lg:py-8 lg:[grid-template-areas:'head_draw'_'find_draw'_'proc_act']",
+        "lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-x-12 lg:py-8 lg:[grid-template-areas:'head_draw'_'find_draw'_'proc_draw'_'._act'] lg:[grid-template-rows:auto_auto_1fr_auto]",
       )}
     >
       <header className="[grid-area:head]">
