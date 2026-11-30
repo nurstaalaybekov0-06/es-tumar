@@ -27,6 +27,8 @@ if [[ -d "$ROOT/frontend" && -f "$ROOT/frontend/package.json" ]]; then
     step "frontend: npm ci"
     npm ci
   fi
+  step "frontend: schema.d.ts = схема API бэкенда"
+  node scripts/gen-api-offline.mjs --check
   step "frontend: lint";      npm run lint
   step "frontend: typecheck"; npm run typecheck
   step "frontend: test";      npm test
