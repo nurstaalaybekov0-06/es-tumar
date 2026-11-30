@@ -13,6 +13,7 @@ LANGS: tuple[Lang, ...] = ("ru", "ky")
 
 # Шаблоны: {numbers} — список чисел словами («4 и 9»), {points_to}, {count}, {seconds}.
 # Ключ с суффиксом `_one` выбирается, если в {numbers} одно число.
+# _review: "native speaker check needed"
 FINDINGS: dict[Lang, dict[str, str]] = {
     "ru": {
         "CONTOUR_OK": "Круг циферблата нарисован хорошо",
@@ -26,7 +27,7 @@ FINDINGS: dict[Lang, dict[str, str]] = {
         "NUMBERS_EXTRA": "Лишние знаки на циферблате: {count}",
         "NUMBERS_DUPLICATE": "Цифры {numbers} написаны несколько раз",
         "NUMBERS_DUPLICATE_one": "Цифра {numbers} написана несколько раз",
-        "NUMBERS_UNREADABLE": "Не удалось разобрать знаков: {count}",
+        "NUMBERS_UNREADABLE": "Неразборчивых знаков на циферблате: {count}",
         "NUMBERS_MISPLACED": "Цифры {numbers} стоят не на своих местах",
         "NUMBERS_MISPLACED_one": "Цифра {numbers} стоит не на своём месте",
         "NUMBERS_OUTSIDE": "Цифры {numbers} вынесены за круг",
@@ -41,12 +42,12 @@ FINDINGS: dict[Lang, dict[str, str]] = {
         "HANDS_MANY": "Нарисовано слишком много стрелок",
         "HANDS_EXTRA": "Есть лишняя стрелка",
         "HANDS_DIGITAL": "Время записано цифрами вместо стрелок",
-        "HANDS_SIZE_EQUAL": "Стрелки одинаковой длины: минутная должна быть длиннее часовой",
+        "HANDS_SIZE_EQUAL": "Минутная стрелка должна быть заметно длиннее часовой",
         "HAND_HOUR_WRONG": "Часовая стрелка указывает на {points_to}, а должна — чуть дальше 11",
         "HAND_MINUTE_WRONG": "Минутная стрелка указывает на {points_to}, а должна — на 2",
-        "HAND_MINUTE_AT_10": "Минутная стрелка указывает на 10 вместо 2: число из задания понято буквально",
-        "PROCESS_LONG_HANDS_LATENCY": "Перед стрелками была долгая пауза ({seconds} с)",
-        "PROCESS_SLOW": "Рисунок занял больше 3 минут",
+        "HAND_MINUTE_AT_10": "Минутная стрелка указывает на 10. По заданию она должна указывать на 2",
+        "PROCESS_LONG_HANDS_LATENCY": "Перед рисованием стрелок была долгая пауза (около {seconds} с)",
+        "PROCESS_SLOW": "На рисунок ушло много времени (около {seconds} с)",
         "PROCESS_MANY_CORRECTIONS": "Много исправлений во время рисования ({count})",
         "PROCESS_MANY_PAUSES": "Много долгих пауз во время рисования ({count})",
     },
@@ -77,14 +78,14 @@ FINDINGS: dict[Lang, dict[str, str]] = {
         "HANDS_MANY": "Жебелер өтө көп тартылган",
         "HANDS_EXTRA": "Ашыкча жебе бар",
         "HANDS_DIGITAL": "Убакыт жебе менен эмес, сан менен жазылган",
-        "HANDS_SIZE_EQUAL": "Жебелердин узундугу бирдей: мүнөт жебеси саат жебесинен узун болушу керек",
+        "HANDS_SIZE_EQUAL": "Мүнөт жебеси саат жебесинен кыйла узун болушу керек",
         "HAND_HOUR_WRONG": "Саат жебеси {points_to} санын көрсөтүп турат, ал эми 11ден бир аз өтүшү керек",
         "HAND_MINUTE_WRONG": "Мүнөт жебеси {points_to} санын көрсөтүп турат, ал эми 2 санын көрсөтүшү керек",
-        "HAND_MINUTE_AT_10": (
-            "Мүнөт жебеси 2нин ордуна 10го карап турат: тапшырмадагы сан түз маанисинде түшүнүлгөн"
+        "HAND_MINUTE_AT_10": "Мүнөт жебеси 10ду көрсөтүп турат. Тапшырма боюнча ал 2ни көрсөтүшү керек",
+        "PROCESS_LONG_HANDS_LATENCY": (
+            "Жебелерди тартууга чейин узак тыныгуу болду (болжол менен {seconds} сек)"
         ),
-        "PROCESS_LONG_HANDS_LATENCY": "Жебелерди тартуудан мурун узак тыныгуу болду ({seconds} сек)",
-        "PROCESS_SLOW": "Сүрөт тартуу 3 мүнөттөн ашык убакыт алды",
+        "PROCESS_SLOW": "Сүрөт тартууга көп убакыт кетти (болжол менен {seconds} сек)",
         "PROCESS_MANY_CORRECTIONS": "Тартуу учурунда көп оңдоолор болду ({count})",
         "PROCESS_MANY_PAUSES": "Тартуу учурунда көп узак тыныгуулар болду ({count})",
     },

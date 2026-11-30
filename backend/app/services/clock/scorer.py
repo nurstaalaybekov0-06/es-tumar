@@ -25,7 +25,7 @@ from app.services.clock.contour import score_contour
 from app.services.clock.geometry import expected_angle
 from app.services.clock.hands import HandsResult, score_hands
 from app.services.clock.numbers import NumbersResult, score_numbers
-from app.services.clock.process import compute_process
+from app.services.clock.process import compute_process, drawing_order
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.types import Circle, ClockInput, ContourResult, Finding, active, to_strokes
 
@@ -49,11 +49,11 @@ def education_limits_level(education_years: int | None, reads_writes: bool | Non
 
 def _recentered(numbers: NumbersResult) -> Circle | None:
     """Проход (б) без контура: центр — медиана центроидов чисел, R — медиана расстояний / 0.82."""
-    if len({num.n for num in numbers.numbers}) < cfg.RECENTER_MIN_NUMBERS:
+    if len(numbers.numbers) < cfg.RECENTER_MIN_NUMBERS:
         return None
     cx = statistics.median(num.cx for num in numbers.numbers)
     cy = statistics.median(num.cy for num in numbers.numbers)
-    dist = statistics.median(((num.cx - cx) ** 2 + (num.cy - cy) ** 2) ** 0.5 for num in numbers.numbers)
+    dist = statistics.median(math.hypot(num.cx - cx, num.cy - cy) for num in numbers.numbers)
     if dist <= 0:
         return None
     return Circle(cx=cx, cy=cy, r=dist / cfg.NUMBERS_RING_R)
@@ -101,7 +101,7 @@ def _detected(contour: ContourResult, circle: Circle, numbers: NumbersResult, ha
         missing=numbers.missing,
         unrecognized=[
             BBoxOut(bbox=tuple(round(v, 1) for v in b))  # type: ignore[arg-type]
-            for b in numbers.unrecognized + numbers.invalid
+            for b in numbers.unrecognized + numbers.invalid + numbers.unreadable
         ],
         expected_positions=expected,
         hands=[
@@ -134,14 +134,16 @@ def score_clock(
 
     contour = score_contour(active(strokes, "contour"), w, h)
     circle = contour.circle
-    numbers, _ = score_numbers(active(strokes, "numbers"), circle, recognizer)
+    numbers_strokes = active(strokes, "numbers")
+    numbers, _ = score_numbers(numbers_strokes, circle, recognizer)
     if not contour.fitted:
         recentered = _recentered(numbers)
         if recentered is not None:
             circle = recentered
-            numbers, _ = score_numbers(active(strokes, "numbers"), circle, recognizer)
+            numbers, _ = score_numbers(numbers_strokes, circle, recognizer)
     hands = score_hands(active(strokes, "hands"), circle, recognizer)
-    process = compute_process(data, strokes, circle.r, numbers.digit_order)
+    digit_order = drawing_order(numbers, strokes, data.events, circle, recognizer)
+    process = compute_process(data, strokes, circle.r, digit_order)
 
     total = contour.score + numbers.score + hands.score
     education_note: str | None = None
@@ -151,7 +153,7 @@ def score_clock(
     else:
         level = level_for(total)
         text = level_text(level, lang)
-        if education_years is None and reads_writes is None:
+        if education_years is None:
             education_note = level_text("education_unknown", lang)
 
     findings = contour.findings + numbers.findings + hands.findings + process.findings
