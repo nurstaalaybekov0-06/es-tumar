@@ -69,6 +69,7 @@ NUMBERS_SCORE4_MAX_MINOR = 1
 HAND_MIN_LEN_R = 0.05
 HAND_RESAMPLE_STEP_R = 0.02
 HAND_KINK_DEG = 60.0  # излом сильнее — разрезаем штрих
+HAND_KINK_WINDOW_STEPS = 2  # окно измерения поворота по каждую сторону вершины
 HAND_CENTER_SPLIT_NEAR_R = 0.3  # штрих проходит ближе к центру…
 HAND_CENTER_SPLIT_ENDS_R = 0.4  # …а оба конца дальше — режем в ближайшей к центру точке («галочка»)
 RADIAL_NEAR_CENTER_R = 0.3
@@ -84,6 +85,7 @@ MINUTE_AT_10_TOL_DEG = 15.0
 HAND_SIZE_RATIO = 1.15  # L_min / L_hour ≥ 1.15
 HAND_LENGTH_PENALTY = 25.0  # штраф назначения, если минутная короче часовой
 HANDS_DIGITAL_MIN_DIGITS = 3
+HANDS_MANY_MIN_COUNT = 4
 
 # --- Метрики процесса (только информативно) -------------------------------------------------------
 LONG_PAUSE_S = 3.0
