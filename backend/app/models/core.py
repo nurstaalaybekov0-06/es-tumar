@@ -173,6 +173,9 @@ class PairingCode(Base):
 
 class Device(Base):
     __tablename__ = "devices"
+    __table_args__ = (
+        Index("ix_devices_recipient_active", "recipient_id", postgresql_where=text("revoked_at IS NULL")),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     recipient_id: Mapped[uuid.UUID] = recipient_fk()

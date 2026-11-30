@@ -26,6 +26,7 @@ from app.schemas.sessions import (
 )
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.scorer import score_clock
+from app.services.clock.thumbnail import clock_thumbnail
 from app.services.sessions import decide_session, local_day, refresh_index, session_block_code
 from app.services.signal_store import refresh_signals
 from app.services.telegram import deliver
@@ -129,6 +130,8 @@ async def finish_session(
         return
     row.steps = {**row.steps, **body.steps}
     row.finished_at = datetime.now(UTC)
+    if row.kind == "screening":
+        recipient.test_requested_at = None
     await session.commit()
 
 
@@ -200,12 +203,14 @@ async def save_clock_test(
     result = await run_in_threadpool(
         score_clock, body, recognizer, recipient.locale, recipient.education_years, recipient.reads_writes
     )
+    thumbnail = await run_in_threadpool(clock_thumbnail, body)
     now = datetime.now(UTC)
     session.add(
         ClockTest(
             recipient_id=recipient.id,
             session_id=body.session_id,
             raw=body.model_dump(exclude={"session_id"}, by_alias=True, mode="json"),
+            thumbnail=thumbnail,
             created_at=now,
             total=result.total,
             contour=result.contour.score,

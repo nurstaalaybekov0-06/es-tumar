@@ -47,8 +47,15 @@ def test_offline_upgrade_matches_model_ddl() -> None:
         model_indexes.update(str(CreateIndex(index).compile(dialect=dialect)) for index in table.indexes)
     assert migration_tables == model_tables
 
-    indexes = re.findall(r"^CREATE (?:UNIQUE )?INDEX [^\n]+(?=;$)", sql, re.MULTILINE)
-    assert set(indexes) == model_indexes
+    indexes: dict[str, str] = {}
+    for statement in re.findall(r"^(?:CREATE (?:UNIQUE )?|DROP )INDEX [^\n]+(?=;$)", sql, re.MULTILINE):
+        name = statement.split("INDEX ", 1)[1].split()[0]
+        if statement.startswith("DROP "):
+            del indexes[name]
+        else:
+            assert name not in indexes
+            indexes[name] = statement
+    assert set(indexes.values()) == model_indexes
     assert len(indexes) == len(model_indexes)
 
     sql = sql.lower()

@@ -18,7 +18,15 @@ class Alert(Base):
     __table_args__ = (
         CheckConstraint(in_list("kind", ALERT_KINDS), name="kind"),
         CheckConstraint(in_list("severity", ALERT_SEVERITIES), name="severity"),
-        Index("ix_alerts_recipient_id_created_at", "recipient_id", text("created_at DESC")),
+        Index("ix_alerts_recipient_created_id", "recipient_id", "created_at", "id"),
+        Index("ix_alerts_recipient_kind_created_id", "recipient_id", "kind", "created_at", "id"),
+        Index(
+            "ix_alerts_recipient_unread",
+            "recipient_id",
+            "created_at",
+            "id",
+            postgresql_where=text("acknowledged_at IS NULL AND severity IN ('warning', 'critical')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

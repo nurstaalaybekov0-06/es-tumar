@@ -11,10 +11,13 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query
-from sqlalchemy import and_, func, or_, select
+from pydantic import ValidationError
+from sqlalchemy import and_, case, func, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
+from starlette.concurrency import run_in_threadpool
 
-from app.api.deps import CurrentUser, Member, Session, membership_for
+from app.api.deps import CurrentUser, Member, Session
 from app.api.device import _checked_in_today
 from app.api.family.signals import signals_view
 from app.errors import AppError, not_found
@@ -22,6 +25,7 @@ from app.i18n.alerts import alert_text
 from app.i18n.findings import Lang, level_text, render_finding
 from app.models import (
     Alert,
+    CareCircleMember,
     CareRecipient,
     ClockTest,
     Device,
@@ -56,16 +60,19 @@ from app.schemas.dashboard import (
     TestRequestedOut,
 )
 from app.services import signal_store
-from app.services.index import registry as reg
+from app.services.clock.scorer import education_limits_level
+from app.services.clock.thumbnail import clock_thumbnail
+from app.services.clock.types import ClockInput
+from app.services.dashboard import sessions_to_baseline
 from app.services.index.compute import index_label
+from app.services.index.registry import DOMAINS
 from app.services.observations import config as obs_config
+from app.services.sessions import next_check_in_days
 
 router = APIRouter(tags=["dashboard"])
 
-CHECK_INTERVAL_DAYS = 28  # ежемесячная проверка: `test_due` после 28 дней (ТЗ 8.5)
 TREND_DAYS = 28  # стрелка тренда — относительно значения 4 недели назад
 UNREAD_SEVERITIES = ("warning", "critical")
-UNREAD_LIMIT = 20
 RECENT_ALERTS = 5
 ALERT_PAGE_DEFAULT, ALERT_PAGE_MAX = 20, 100
 
@@ -90,23 +97,40 @@ def _context(row: ElderSession | None) -> SessionContextOut | None:
     )
 
 
+def _level(row_level: str | None, recipient: CareRecipient) -> str | None:
+    if education_limits_level(recipient.education_years, recipient.reads_writes):
+        return None
+    return row_level
+
+
+# Исторические рисунки до добавления thumbnail готовим при чтении.
+_LEGACY_DRAWING = case((ClockTest.thumbnail.is_(None), ClockTest.raw)).label("legacy_drawing")
+
+
+async def _thumbnail(thumbnail: str | None, legacy_drawing: dict | None) -> str | None:
+    if thumbnail is not None or not legacy_drawing:
+        return thumbnail
+    try:
+        drawing = ClockInput.model_validate(legacy_drawing)
+    except ValidationError:
+        return None
+    return await run_in_threadpool(clock_thumbnail, drawing)
+
+
 # --- тревоги ------------------------------------------------------------------------------------------
 
 
 def _alert_out(alert: Alert, recipient: CareRecipient, lang: Lang) -> AlertOut:
     text = None
-    if alert.kind in ("decline", "clock_drop"):
-        payload = alert.payload or {}
-        try:
-            text = alert_text(
-                alert.kind,
-                lang,
-                topic=payload.get("topic"),
-                name=recipient.display_name,
-                total=payload.get("total", ""),
-            )
-        except (KeyError, IndexError, ValueError):
-            text = None
+    payload = alert.payload or {}
+    if alert.kind == "decline" or (alert.kind == "clock_drop" and payload.get("total") is not None):
+        text = alert_text(
+            alert.kind,
+            lang,
+            topic=payload.get("topic"),
+            name=recipient.display_name,
+            total=payload.get("total"),
+        )
     return AlertOut(
         id=alert.id,
         kind=alert.kind,
@@ -114,7 +138,7 @@ def _alert_out(alert: Alert, recipient: CareRecipient, lang: Lang) -> AlertOut:
         created_at=alert.created_at,
         acknowledged_at=alert.acknowledged_at,
         acknowledged_by=alert.acknowledged_by,
-        payload=alert.payload or {},
+        payload=payload,
         text=text,
     )
 
@@ -153,9 +177,7 @@ async def list_alerts(
         if row_id is None:
             query = query.where(Alert.created_at < moment)
         else:
-            query = query.where(
-                or_(Alert.created_at < moment, and_(Alert.created_at == moment, Alert.id < row_id))
-            )
+            query = query.where(tuple_(Alert.created_at, Alert.id) < (moment, row_id))
     rows = list(
         await session.scalars(query.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(limit + 1))
     )
@@ -169,14 +191,21 @@ async def list_alerts(
 @router.post("/alerts/{alert_id}/ack", response_model=AlertOut)
 async def ack_alert(alert_id: uuid.UUID, user: CurrentUser, session: Session, lang: Lang = "ru") -> AlertOut:
     """«Понятно». Повторное подтверждение не меняет время и автора первого."""
-    alert = await session.get(Alert, alert_id, with_for_update=True)
-    if alert is None:
+    row = (
+        await session.execute(
+            select(Alert, CareRecipient)
+            .join(CareRecipient, CareRecipient.id == Alert.recipient_id)
+            .join(CareCircleMember, CareCircleMember.recipient_id == Alert.recipient_id)
+            .where(Alert.id == alert_id, CareCircleMember.user_id == user.id)
+            .with_for_update(of=Alert)
+        )
+    ).one_or_none()
+    if row is None:
         raise not_found()
-    await membership_for(session, alert.recipient_id, user.id)
+    alert, recipient = row
     if alert.acknowledged_at is None:
         alert.acknowledged_at = datetime.now(UTC)
         alert.acknowledged_by = user.id
-    recipient = await _recipient(session, alert.recipient_id)
     out = _alert_out(alert, recipient, lang)
     await session.commit()
     return out
@@ -189,7 +218,7 @@ def _domains(raw: dict | None) -> list[DomainOut]:
     raw = raw or {}
     return [
         DomainOut(key=key, z=float(raw[key]["z"]), label=raw[key]["label"])
-        for key in reg.DOMAINS
+        for key in DOMAINS
         if isinstance(raw.get(key), dict) and "z" in raw[key] and "label" in raw[key]
     ]
 
@@ -204,36 +233,6 @@ def _point(row: IndexSnapshot) -> IndexPointOut:
     )
 
 
-async def _sessions_to_baseline(session: AsyncSession, recipient: CareRecipient) -> int:
-    """Сколько ещё ежедневных занятий до готовой нормы (ТЗ 8.6.3).
-
-    Первые 2 дня — привыкание, затем нужно 5 наблюдений.
-    """
-    query = (
-        select(GameResult.local_day)
-        .outerjoin(ElderSession, ElderSession.id == GameResult.session_id)
-        .where(
-            GameResult.recipient_id == recipient.id,
-            GameResult.counts_for_index.is_(True),
-            or_(ElderSession.id.is_(None), ElderSession.excluded_from_index.is_(False)),
-        )
-        .distinct()
-        .order_by(GameResult.local_day)
-    )
-    if recipient.baseline_reset_at is not None:
-        query = query.where(GameResult.started_at >= recipient.baseline_reset_at)
-    days = list(await session.scalars(query))
-    if not days:
-        return reg.DAILY_WARMUP_DAYS + reg.DAILY_MIN_OBS
-    warmup_end = days[0] + timedelta(days=reg.DAILY_WARMUP_DAYS)
-    usable = sum(1 for d in days if d >= warmup_end)
-    warm = len(days) - usable
-    remaining = max(0, reg.DAILY_MIN_OBS - usable)
-    if usable == 0:
-        remaining += max(0, reg.DAILY_WARMUP_DAYS - warm)
-    return remaining
-
-
 async def _index(session: AsyncSession, recipient: CareRecipient, days: int, now: datetime) -> IndexOut:
     tz = ZoneInfo(recipient.timezone)
     today = now.astimezone(tz).date()
@@ -241,6 +240,14 @@ async def _index(session: AsyncSession, recipient: CareRecipient, days: int, now
     rows = list(
         await session.scalars(
             select(IndexSnapshot)
+            .options(
+                load_only(
+                    IndexSnapshot.day,
+                    IndexSnapshot.value,
+                    IndexSnapshot.baseline_ready,
+                    IndexSnapshot.domains,
+                )
+            )
             .where(
                 IndexSnapshot.recipient_id == recipient.id,
                 IndexSnapshot.day >= since,
@@ -254,28 +261,36 @@ async def _index(session: AsyncSession, recipient: CareRecipient, days: int, now
         .where(
             ClockTest.recipient_id == recipient.id,
             ClockTest.created_at >= datetime.combine(since, time.min, tz),
+            ClockTest.created_at < datetime.combine(today + timedelta(days=1), time.min, tz),
         )
-        .order_by(ClockTest.created_at)
+        .order_by(ClockTest.created_at, ClockTest.id)
     )
-    latest = rows[-1] if rows else None
+    calculated = recipient.support_level != "supervised"
+    reset_day = recipient.baseline_reset_at.astimezone(tz).date() if recipient.baseline_reset_at else None
+    latest = rows[-1] if calculated and rows else None
+    if latest is not None and reset_day is not None and latest.day < reset_day:
+        latest = None
     trend = None
     if latest is not None and latest.value is not None:
-        earlier = await session.scalar(
-            select(IndexSnapshot.value)
-            .where(
-                IndexSnapshot.recipient_id == recipient.id,
-                IndexSnapshot.day <= latest.day - timedelta(days=TREND_DAYS),
-                IndexSnapshot.value.is_not(None),
-            )
-            .order_by(IndexSnapshot.day.desc())
-            .limit(1)
-        )
-        trend = round(latest.value - earlier, 1) if earlier is not None else None
+        trend_day = latest.day - timedelta(days=TREND_DAYS)
+        if reset_day is None or trend_day >= reset_day:
+            earlier = next((r.value for r in rows if r.day == trend_day), None)
+            if trend_day < since:
+                earlier = await session.scalar(
+                    select(IndexSnapshot.value).where(
+                        IndexSnapshot.recipient_id == recipient.id, IndexSnapshot.day == trend_day
+                    )
+                )
+            if earlier is not None:
+                trend = round(latest.value - earlier, 1)
     ready = bool(latest and latest.baseline_ready)
+    remaining = None
+    if calculated:
+        remaining = 0 if ready else await sessions_to_baseline(session, recipient, today)
     return IndexOut(
-        calculated=recipient.support_level != "supervised",
+        calculated=calculated,
         baseline_ready=ready,
-        sessions_to_baseline=0 if ready else await _sessions_to_baseline(session, recipient),
+        sessions_to_baseline=remaining,
         value=latest.value if latest else None,
         label=index_label(latest.value) if latest and latest.value is not None else None,
         trend=trend,
@@ -300,33 +315,32 @@ async def get_index(
 # --- тесты часов и игры -------------------------------------------------------------------------------
 
 
-async def _contexts(session: AsyncSession, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, ElderSession]:
-    wanted = {i for i in ids if i is not None}
-    if not wanted:
-        return {}
-    return {s.id: s for s in await session.scalars(select(ElderSession).where(ElderSession.id.in_(wanted)))}
-
-
 @router.get("/recipients/{rid}/clock-tests", response_model=list[ClockTestListItem])
 async def list_clock_tests(rid: uuid.UUID, member: Member, session: Session) -> list[ClockTestListItem]:
     """Список без `raw` — он нужен только на странице теста."""
+    recipient = await _recipient(session, rid)
     rows = (
         await session.execute(
             select(
                 ClockTest.id,
-                ClockTest.session_id,
                 ClockTest.created_at,
                 ClockTest.total,
                 ClockTest.contour,
                 ClockTest.numbers,
                 ClockTest.hands,
                 ClockTest.level,
+                ClockTest.thumbnail,
+                _LEGACY_DRAWING,
+                ElderSession,
+            )
+            .outerjoin(
+                ElderSession,
+                and_(ElderSession.id == ClockTest.session_id, ElderSession.recipient_id == rid),
             )
             .where(ClockTest.recipient_id == rid)
             .order_by(ClockTest.created_at.desc(), ClockTest.id.desc())
         )
     ).all()
-    contexts = await _contexts(session, {r.session_id for r in rows})
     return [
         ClockTestListItem(
             id=r.id,
@@ -335,8 +349,9 @@ async def list_clock_tests(rid: uuid.UUID, member: Member, session: Session) -> 
             contour=r.contour,
             numbers=r.numbers,
             hands=r.hands,
-            level=r.level,
-            context=_context(contexts.get(r.session_id)) if r.session_id else None,
+            level=_level(r.level, recipient),
+            thumbnail=await _thumbnail(r.thumbnail, r.legacy_drawing),
+            context=_context(r.ElderSession),
         )
         for r in rows
     ]
@@ -346,15 +361,29 @@ async def list_clock_tests(rid: uuid.UUID, member: Member, session: Session) -> 
 async def get_clock_test(
     test_id: uuid.UUID, user: CurrentUser, session: Session, lang: Lang = "ru"
 ) -> ClockTestDetail:
-    row = await session.get(ClockTest, test_id)
-    if row is None:
+    result = (
+        await session.execute(
+            select(ClockTest, CareRecipient, ElderSession)
+            .join(CareRecipient, CareRecipient.id == ClockTest.recipient_id)
+            .join(CareCircleMember, CareCircleMember.recipient_id == ClockTest.recipient_id)
+            .outerjoin(
+                ElderSession,
+                and_(
+                    ElderSession.id == ClockTest.session_id,
+                    ElderSession.recipient_id == ClockTest.recipient_id,
+                ),
+            )
+            .where(ClockTest.id == test_id, CareCircleMember.user_id == user.id)
+        )
+    ).one_or_none()
+    if result is None:
         raise not_found()
-    await membership_for(session, row.recipient_id, user.id)
-    recipient = await _recipient(session, row.recipient_id)
-    if row.level is None:
+    row, recipient, context = result
+    level = _level(row.level, recipient)
+    if level is None:
         text, note = level_text("education_low", lang), None
     else:
-        text = level_text(row.level, lang)
+        text = level_text(level, lang)
         note = level_text("education_unknown", lang) if recipient.education_years is None else None
     findings = [
         FindingOut(
@@ -365,9 +394,6 @@ async def get_clock_test(
         )
         for f in row.findings
     ]
-    context = None
-    if row.session_id is not None:
-        context = _context(await session.get(ElderSession, row.session_id))
     return ClockTestDetail(
         id=row.id,
         created_at=row.created_at,
@@ -375,7 +401,7 @@ async def get_clock_test(
         contour=SubScore(score=row.contour, max=2),
         numbers=SubScore(score=row.numbers, max=4),
         hands=SubScore(score=row.hands, max=4),
-        level=row.level,
+        level=level,
         level_text=text,
         education_note=note,
         findings=findings,
@@ -383,7 +409,7 @@ async def get_clock_test(
         detected=Detected.model_validate(row.detected),
         model_version=row.model_version,
         raw=row.raw,
-        context=context,
+        context=_context(context),
     )
 
 
@@ -396,12 +422,18 @@ async def list_games(
     game: GameKind | None = None,
 ) -> list[GameOut]:
     recipient = await _recipient(session, rid)
-    since = datetime.now(ZoneInfo(recipient.timezone)).date() - timedelta(days=days - 1)
-    query = select(GameResult).where(GameResult.recipient_id == rid, GameResult.local_day >= since)
+    today = datetime.now(ZoneInfo(recipient.timezone)).date()
+    since = today - timedelta(days=days - 1)
+    query = (
+        select(GameResult, ElderSession)
+        .outerjoin(
+            ElderSession, and_(ElderSession.id == GameResult.session_id, ElderSession.recipient_id == rid)
+        )
+        .where(GameResult.recipient_id == rid, GameResult.local_day.between(since, today))
+    )
     if game is not None:
         query = query.where(GameResult.game == game)
-    rows = list(await session.scalars(query.order_by(GameResult.started_at.desc(), GameResult.id.desc())))
-    contexts = await _contexts(session, {r.session_id for r in rows})
+    rows = await session.execute(query.order_by(GameResult.started_at.desc(), GameResult.id.desc()))
     return [
         GameOut(
             id=r.id,
@@ -411,9 +443,9 @@ async def list_games(
             finished_at=r.finished_at,
             counts_for_index=r.counts_for_index,
             metrics=r.metrics,
-            context=_context(contexts.get(r.session_id)) if r.session_id else None,
+            context=_context(context),
         )
-        for r in rows
+        for r, context in rows.tuples()
     ]
 
 
@@ -423,7 +455,7 @@ async def list_games(
 @router.post("/recipients/{rid}/request-test", response_model=TestRequestedOut)
 async def request_test(rid: uuid.UUID, member: Member, session: Session) -> TestRequestedOut:
     """«Попросить пройти тест»: на телефоне появится баннер проверки (ТЗ 8.5, `test_due`)."""
-    recipient = await session.get(CareRecipient, rid, with_for_update=True)
+    recipient = await session.get(CareRecipient, rid, with_for_update={"key_share": True})
     if recipient is None:
         raise not_found()
     if recipient.support_level == "supervised":
@@ -456,47 +488,33 @@ async def _medication(session: AsyncSession, recipient: CareRecipient, now: date
         .order_by(ReminderEvent.scheduled_for)
     )
 
-    async def adherence(days: int) -> int | None:
-        row = (
-            await session.execute(
-                select(
-                    func.count().filter(ReminderEvent.status == "confirmed"),
-                    func.count().filter(ReminderEvent.status.in_(("confirmed", "missed"))),
-                )
-                .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
-                .where(
-                    ReminderEvent.recipient_id == recipient.id,
-                    Reminder.kind == "medication",
-                    ReminderEvent.scheduled_for >= now - timedelta(days=days),
-                    ReminderEvent.scheduled_for <= now,
-                )
+    last_week = ReminderEvent.scheduled_for >= now - timedelta(days=7)
+    confirmed, total, confirmed_week, total_week = (
+        await session.execute(
+            select(
+                func.count().filter(ReminderEvent.status == "confirmed"),
+                func.count(),
+                func.count().filter(last_week, ReminderEvent.status == "confirmed"),
+                func.count().filter(last_week),
             )
-        ).one()
-        return _percent(int(row[0] or 0), int(row[1] or 0))
+            .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
+            .where(
+                ReminderEvent.recipient_id == recipient.id,
+                Reminder.kind == "medication",
+                ReminderEvent.status.in_(("confirmed", "missed")),
+                ReminderEvent.scheduled_for.between(now - timedelta(days=30), now),
+            )
+        )
+    ).one()
 
     return MedicationOut(
         today=[
             MedicationEventOut(id=i, title=title, scheduled_for=at, status=status)
             for i, title, at, status in today.tuples()
         ],
-        adherence_7d=await adherence(7),
-        adherence_30d=await adherence(30),
+        adherence_7d=_percent(confirmed_week, total_week),
+        adherence_30d=_percent(confirmed, total),
     )
-
-
-async def _next_check_in_days(session: AsyncSession, recipient: CareRecipient, now: datetime) -> int:
-    if recipient.test_requested_at is not None:
-        return 0
-    last = await session.scalar(
-        select(func.max(ElderSession.finished_at)).where(
-            ElderSession.recipient_id == recipient.id,
-            ElderSession.kind == "screening",
-            ElderSession.finished_at.is_not(None),
-        )
-    )
-    if last is None:
-        return 0
-    return max(0, CHECK_INTERVAL_DAYS - (now - last).days)
 
 
 async def _observations(
@@ -504,6 +522,9 @@ async def _observations(
 ) -> ObservationsSummaryOut:
     last = await session.scalar(
         select(Questionnaire)
+        .options(
+            load_only(Questionnaire.created_at, Questionnaire.score, Questionnaire.valid, Questionnaire.flags)
+        )
         .where(Questionnaire.recipient_id == recipient.id, Questionnaire.kind == "iqcode16")
         .order_by(Questionnaire.created_at.desc(), Questionnaire.id.desc())
         .limit(1)
@@ -533,34 +554,42 @@ async def _observations(
 @router.get("/recipients/{rid}/overview", response_model=OverviewOut)
 async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang = "ru") -> OverviewOut:
     """Всё для главного экрана кабинета одним запросом (ТЗ 6.1)."""
-    recipient = await _recipient(session, rid)
-    now = datetime.now(UTC)
-    active_devices = await session.scalar(
+    active_devices_query = (
         select(func.count()).where(Device.recipient_id == rid, Device.revoked_at.is_(None))
+    ).scalar_subquery()
+    row = (
+        await session.execute(select(CareRecipient, active_devices_query).where(CareRecipient.id == rid))
+    ).one_or_none()
+    if row is None:
+        raise not_found()
+    recipient, active_devices = row
+    now = datetime.now(UTC)
+    unread_ids = select(Alert.id).where(
+        Alert.recipient_id == rid, Alert.acknowledged_at.is_(None), Alert.severity.in_(UNREAD_SEVERITIES)
     )
-    unread = list(
+    recent_ids = (
+        select(Alert.id)
+        .where(Alert.recipient_id == rid)
+        .order_by(Alert.created_at.desc(), Alert.id.desc())
+        .limit(RECENT_ALERTS)
+    )
+    alerts = list(
         await session.scalars(
             select(Alert)
-            .where(
-                Alert.recipient_id == rid,
-                Alert.acknowledged_at.is_(None),
-                Alert.severity.in_(UNREAD_SEVERITIES),
-            )
+            .where(Alert.id.in_(union_all(unread_ids, recent_ids)))
             .order_by(Alert.created_at.desc(), Alert.id.desc())
-            .limit(UNREAD_LIMIT)
-        )
-    )
-    recent = list(
-        await session.scalars(
-            select(Alert)
-            .where(Alert.recipient_id == rid)
-            .order_by(Alert.created_at.desc(), Alert.id.desc())
-            .limit(RECENT_ALERTS)
         )
     )
     last_clock = (
         await session.execute(
-            select(ClockTest.id, ClockTest.created_at, ClockTest.total, ClockTest.level)
+            select(
+                ClockTest.id,
+                ClockTest.created_at,
+                ClockTest.total,
+                ClockTest.level,
+                ClockTest.thumbnail,
+                _LEGACY_DRAWING,
+            )
             .where(ClockTest.recipient_id == rid)
             .order_by(ClockTest.created_at.desc(), ClockTest.id.desc())
             .limit(1)
@@ -584,16 +613,24 @@ async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang 
             checked_in_today=_checked_in_today(recipient, now),
         ),
         signals=signals_view(recipient, stored, lang),
-        unread_alerts=[_alert_out(a, recipient, lang) for a in unread],
+        unread_alerts=[
+            _alert_out(a, recipient, lang)
+            for a in alerts
+            if a.acknowledged_at is None and a.severity in UNREAD_SEVERITIES
+        ],
         index=await _index(session, recipient, 90, now),
         medication=await _medication(session, recipient, now),
         last_clock_test=LastClockOut(
-            id=last_clock.id, created_at=last_clock.created_at, total=last_clock.total, level=last_clock.level
+            id=last_clock.id,
+            created_at=last_clock.created_at,
+            total=last_clock.total,
+            level=_level(last_clock.level, recipient),
+            thumbnail=await _thumbnail(last_clock.thumbnail, last_clock.legacy_drawing),
         )
         if last_clock is not None
         else None,
-        next_check_in_days=await _next_check_in_days(session, recipient, now),
+        next_check_in_days=await next_check_in_days(session, recipient, now),
         test_requested_at=recipient.test_requested_at,
         observations=await _observations(session, recipient, now),
-        recent_alerts=[_alert_out(a, recipient, lang) for a in recent],
+        recent_alerts=[_alert_out(a, recipient, lang) for a in alerts[:RECENT_ALERTS]],
     )

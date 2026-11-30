@@ -64,6 +64,7 @@ class DeviceMe(BaseModel):
     checked_in_today: bool
     fall_detection_enabled: bool
     consent_given: bool
+    test_due: bool
 
 
 Lat = Annotated[float, Field(ge=-90, le=90)]

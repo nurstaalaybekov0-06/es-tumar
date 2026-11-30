@@ -9,11 +9,28 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Baseline, CareRecipient
+from app.models import Baseline, CareRecipient, ElderSession
 from app.services.index.store import recompute_day
+
+CHECK_INTERVAL_DAYS = 28  # ТЗ 8.5
+
+
+async def next_check_in_days(session: AsyncSession, recipient: CareRecipient, now: datetime) -> int | None:
+    if recipient.support_level == "supervised":
+        return None
+    if recipient.test_requested_at is not None:
+        return 0
+    last = await session.scalar(
+        select(func.max(ElderSession.finished_at)).where(
+            ElderSession.recipient_id == recipient.id,
+            ElderSession.kind == "screening",
+            ElderSession.finished_at <= now,
+        )
+    )
+    return max(0, CHECK_INTERVAL_DAYS - (now - last).days) if last is not None else 0
 
 
 @dataclass(frozen=True)

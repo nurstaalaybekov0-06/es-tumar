@@ -59,7 +59,7 @@ class CheckMarkerOut(BaseModel):
 class IndexOut(BaseModel):
     calculated: bool  # false в режиме «Под присмотром» — «Индекс не рассчитывается»
     baseline_ready: bool
-    sessions_to_baseline: int  # «Собираем личную норму: осталось N занятий»
+    sessions_to_baseline: int | None  # None, если расчёт отключён или в окне уже не собрать норму
     value: float | None  # последний снимок
     label: Literal["green", "yellow", "orange"] | None
     trend: float | None  # разница с значением 4 недели назад
@@ -77,6 +77,7 @@ class ClockTestListItem(BaseModel):
     numbers: int
     hands: int
     level: Literal["ok", "attention", "concern"] | None
+    thumbnail: str | None
     context: SessionContextOut | None
 
 
@@ -116,6 +117,7 @@ class LastClockOut(BaseModel):
     created_at: datetime
     total: int
     level: Literal["ok", "attention", "concern"] | None
+    thumbnail: str | None
 
 
 class LastQuestionnaireOut(BaseModel):
@@ -153,7 +155,7 @@ class OverviewOut(BaseModel):
     index: IndexOut
     medication: MedicationOut
     last_clock_test: LastClockOut | None
-    next_check_in_days: int  # 0 — проверка пора (≥ 28 дней или запрошена семьёй)
+    next_check_in_days: int | None  # 0 — пора, None — в режиме «Под присмотром»
     test_requested_at: datetime | None
     observations: ObservationsSummaryOut
     recent_alerts: list[AlertOut]  # последние 5
