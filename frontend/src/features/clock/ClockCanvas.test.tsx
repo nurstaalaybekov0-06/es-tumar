@@ -127,14 +127,18 @@ describe("ClockCanvas", () => {
   });
 
   it("перерисовывает при смене дробного DPR и размера во время штриха", () => {
+    const style = document.createElement("style");
+    style.textContent = ".text-ink { color: #111; }";
+    document.head.append(style);
     vi.stubGlobal("devicePixelRatio", 1.25);
     const query = new EventTarget();
     vi.stubGlobal("matchMedia", vi.fn(() => query));
     const { recorder, canvas, ctx, rect, resize } = setup(301);
+    style.remove();
     expect(canvas.width).toBe(376);
     expect(ctx.setTransform).toHaveBeenLastCalledWith(376 / 360, 0, 0, 376 / 360, 0, 0);
     expect(ctx.lineWidth * 301 / 360).toBeCloseTo(4);
-    expect(ctx.strokeStyle).toBe("#111");
+    expect(ctx.strokeStyle).toBe("rgb(17, 17, 17)");
     expect(ctx.lineCap).toBe("round");
     expect(ctx.lineJoin).toBe("round");
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 150.5, clientY: 150.5 });

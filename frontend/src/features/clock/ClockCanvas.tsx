@@ -4,8 +4,6 @@ import { LINE_WIDTH_CSS, toLogical } from "./geometry";
 import type { PointerSample, StrokeRecorder } from "./recorder";
 import type { Point } from "./types";
 
-const INK = "#111";
-
 const CANVAS_STYLE: CSSProperties = {
   touchAction: "none",
   userSelect: "none",
@@ -87,8 +85,9 @@ export function ClockCanvas({ recorder, version, side, label, onStrokeEnd }: Pro
     ctx.clearRect(0, 0, size, size);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = INK;
+    const ink = getComputedStyle(canvas).color;
+    ctx.strokeStyle = ink;
+    ctx.fillStyle = ink;
     ctx.lineWidth = (LINE_WIDTH_CSS * size) / side;
     for (const { points } of recorder.visibleStrokes()) {
       const first = points[0];
@@ -159,7 +158,7 @@ export function ClockCanvas({ recorder, version, side, label, onStrokeEnd }: Pro
       role="img"
       aria-label={label}
       data-testid="clock-canvas"
-      className="rounded-lg bg-paper ring-2 ring-line"
+      className="rounded-lg bg-paper text-ink ring-2 ring-line"
       style={{ ...CANVAS_STYLE, width: side, height: side }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

@@ -1,5 +1,7 @@
+import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { Language } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
@@ -28,6 +30,8 @@ const MARK: Record<string, string> = {
 interface Props {
   input: ClockInput;
   result: ClockScore;
+  lang?: Language;
+  headingRef?: Ref<HTMLHeadingElement>;
   onAgain: () => void;
   onCreateAccount: () => void;
   devTools?: boolean;
@@ -39,12 +43,14 @@ function downloadJson(input: ClockInput): void {
   const a = document.createElement("a");
   a.href = url;
   a.download = `clock-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  document.body.append(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** Экран результата теста часов (ТЗ 7.1): балл, подбаллы, уровень, находки, рисунок, процесс, дисклеймер. */
-export function ClockResult({ input, result, onAgain, onCreateAccount, devTools = false }: Props) {
+export function ClockResult({ input, result, lang, headingRef, onAgain, onCreateAccount, devTools = false }: Props) {
   const { t } = useTranslation();
   const level = levelView(result);
   const p = result.process;
@@ -63,14 +69,16 @@ export function ClockResult({ input, result, onAgain, onCreateAccount, devTools 
       )}
     >
       <header className="[grid-area:head]">
-        <h1 className="font-display text-2xl font-semibold sm:text-3xl">{t("guest.result.title")}</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="font-display text-2xl font-semibold sm:text-3xl">
+          {t("guest.result.title")}
+        </h1>
         <p className="mt-4 font-display text-display font-semibold" data-testid="clock-total">
           {t("guest.result.score", { total: result.total, max: result.max })}
         </p>
-        <p className={cn("mt-4 rounded-md px-4 py-3 text-lg font-semibold", TONE[level.tone])} data-testid="clock-level">
+        <p lang={lang} className={cn("mt-4 rounded-md px-4 py-3 text-lg font-semibold", TONE[level.tone])} data-testid="clock-level">
           {level.text}
         </p>
-        {level.note && <p className="mt-2 text-base text-ink-muted">{level.note}</p>}
+        {level.note && <p lang={lang} className="mt-2 text-base text-ink-muted">{level.note}</p>}
         <dl className="mt-6 grid grid-cols-3 gap-3">
           {parts.map(([key, sub]) => (
             <div key={key} className="rounded-md border border-line bg-paper px-3 py-3">
@@ -90,7 +98,7 @@ export function ClockResult({ input, result, onAgain, onCreateAccount, devTools 
         <h2 id="findings-title" className="text-xl font-semibold">
           {t("guest.result.findings")}
         </h2>
-        <ul className="mt-3 flex flex-col gap-2">
+        <ul lang={lang} className="mt-3 flex flex-col gap-2">
           {result.findings.map((f, i) => (
             <li key={`${f.code}-${i}`} className="flex gap-3">
               <span aria-hidden="true" className={cn("mt-2.5 size-2.5 shrink-0 rounded-full", MARK[f.severity] ?? MARK.info)} />
