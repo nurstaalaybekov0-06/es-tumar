@@ -1,26 +1,25 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { Link, Navigate, useSearchParams } from "react-router";
 
 import { loginPath, safeReturnTo } from "@/lib/returnTo";
 import { getSupabase } from "@/lib/supabase";
 import { Button, ButtonLink } from "@/ui/Button";
 import { Field } from "@/ui/Field";
-import { ErrorState } from "@/ui/states";
+import { ErrorState, LoadingState } from "@/ui/states";
 
-import { authErrorKey, EMAIL_PATTERN, MIN_PASSWORD_LENGTH } from "./authErrors";
+import { authErrorKey, EMAIL_PATTERN, focusInvalidField, MIN_PASSWORD_LENGTH, PHONE_PATTERN } from "./authErrors";
 import { AuthLayout } from "./AuthLayout";
 import { useAuth } from "./authContext";
 
-type Errors = Partial<Record<"fullName" | "email" | "password", string>>;
+type Errors = Partial<Record<"fullName" | "phone" | "email" | "password", string>>;
 
 /** `/auth/register`: имя, телефон (необязательно), почта, пароль. Профиль создаёт API при первом входе. */
 export function RegisterPage() {
   const { t } = useTranslation();
   const [params] = useSearchParams();
   const next = safeReturnTo(params.get("next"));
-  const navigate = useNavigate();
-  const { configured, session } = useAuth();
+  const { configured, loading, session } = useAuth();
   const [form, setForm] = useState({ fullName: "", phone: "", email: "", password: "" });
   const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState<string | null>(null);
@@ -31,16 +30,20 @@ export function RegisterPage() {
   const query = params.get("next") ? `?next=${encodeURIComponent(next)}` : "";
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const email = form.email.trim();
     const found: Errors = {
       fullName: form.fullName.trim() ? undefined : t("auth.errors.required"),
+      phone: PHONE_PATTERN.test(form.phone.trim()) ? undefined : t("auth.errors.phoneInvalid"),
       email: !email ? t("auth.errors.required") : !EMAIL_PATTERN.test(email) ? t("auth.errors.emailInvalid") : undefined,
       password: form.password.length < MIN_PASSWORD_LENGTH ? t("auth.errors.weakPassword") : undefined,
     };
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean)) {
+      focusInvalidField(event.currentTarget);
+      return;
+    }
     const supabase = getSupabase();
     if (!supabase) return;
     setBusy(true);
@@ -58,8 +61,7 @@ export function RegisterPage() {
         setError(t(authErrorKey(authError)));
         return;
       }
-      if (data.session) navigate(next, { replace: true });
-      else setSentTo(email); // включено подтверждение почты
+      if (!data.session) setSentTo(email); // включено подтверждение почты
     } catch {
       setError(t("auth.errors.network"));
     } finally {
@@ -81,15 +83,15 @@ export function RegisterPage() {
     <AuthLayout title={t("auth.registerTitle")} lead={t("auth.registerLead")}>
       {!configured ? (
         <ErrorState message={t("auth.notConfigured")} actions={<ButtonLink to="/test">{t("landing.cta.test")}</ButtonLink>} />
-      ) : (
+      ) : loading ? <LoadingState nested text={t("common.loading")} /> : (
         <form noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
-          <Field label={t("auth.fullName")} name="name" autoComplete="name" maxLength={120} value={form.fullName} onChange={set("fullName")} error={errors.fullName} />
-          <Field label={t("auth.phone")} hint={t("auth.phoneHint")} type="tel" name="phone" autoComplete="tel" inputMode="tel" maxLength={32} value={form.phone} onChange={set("phone")} />
-          <Field label={t("auth.email")} type="email" name="email" autoComplete="email" inputMode="email" value={form.email} onChange={set("email")} error={errors.email} />
-          <Field label={t("auth.password")} hint={t("auth.passwordHint")} type="password" name="new-password" autoComplete="new-password" value={form.password} onChange={set("password")} error={errors.password} />
+          <Field label={t("auth.fullName")} name="name" autoComplete="name" required maxLength={120} value={form.fullName} onChange={set("fullName")} error={errors.fullName} />
+          <Field label={t("auth.phone")} hint={t("auth.phoneHint")} type="tel" name="phone" autoComplete="tel" inputMode="tel" maxLength={32} value={form.phone} onChange={set("phone")} error={errors.phone} />
+          <Field label={t("auth.email")} type="email" name="email" autoComplete="email" inputMode="email" required value={form.email} onChange={set("email")} error={errors.email} />
+          <Field label={t("auth.password")} hint={t("auth.passwordHint")} type="password" name="new-password" autoComplete="new-password" required value={form.password} onChange={set("password")} error={errors.password} />
           {error && <ErrorState message={error} />}
-          <Button type="submit" size="lg" block disabled={busy}>
-            {t("auth.register")}
+          <Button type="submit" size="lg" block disabled={busy} aria-busy={busy}>
+            {t(busy ? "common.loading" : "auth.register")}
           </Button>
           <p>
             {t("auth.haveAccount")}{" "}

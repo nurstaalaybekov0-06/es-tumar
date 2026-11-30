@@ -8,6 +8,7 @@ describe("safeReturnTo — возврат после входа только в�
     ["/invite/abc_DEF-123", "/invite/abc_DEF-123"],
     ["%2Ffamily%2Fx%3Ftab%3D1", "/family/x?tab=1"],
     ["/family?tab=alerts#top", "/family?tab=alerts#top"],
+    ["/family?tab=a%26b%3Dc#top", "/family?tab=a%26b%3Dc#top"],
   ])("%s → %s", (input, expected) => {
     expect(safeReturnTo(input)).toBe(expected);
   });
@@ -23,6 +24,9 @@ describe("safeReturnTo — возврат после входа только в�
     "family",
     "/auth/login",
     "/auth",
+    "/auth?next=%2Ffamily",
+    "/AUTH/reset",
+    "/family/../auth/login",
     "%E0%A4%A",
     "/fam\nily",
   ])("%s → /family", (input) => {

@@ -1,6 +1,6 @@
 // Проверка результата `npm run build`: Service Worker, манифест, иконки (ТЗ 14.2).
 // Лимиты размеров бандлов (ТЗ 13) добавляются сюда в фазе 9.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const dist = resolve(import.meta.dirname, "../dist");
@@ -17,6 +17,12 @@ function readBuildFile(name) {
 
 const html = readBuildFile("index.html");
 const sw = readBuildFile("sw.js");
+const assets = resolve(dist, "assets");
+const supabaseChunk = existsSync(assets) && readdirSync(assets).find((name) => /^supabase-.+\.js$/.test(name));
+if (need(supabaseChunk, "Supabase Auth не выделен в отдельный чанк")) {
+  need(!html.includes(supabaseChunk), "index.html загружает Supabase Auth на лендинге");
+  need(!sw.includes(supabaseChunk), "sw.js предзагружает Supabase Auth при запуске PWA");
+}
 const manifestPath = resolve(dist, "manifest.webmanifest");
 if (need(existsSync(manifestPath), "нет dist/manifest.webmanifest")) {
   const m = JSON.parse(readFileSync(manifestPath, "utf8"));

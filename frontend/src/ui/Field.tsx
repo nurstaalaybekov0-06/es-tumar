@@ -9,7 +9,7 @@ type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
 };
 
 /** Поле формы: подпись над полем, подсказка и ошибка связаны с полем через aria-describedby. */
-export function Field({ label, hint, error, className, id, ...input }: FieldProps) {
+export function Field({ label, hint, error, className, id, "aria-describedby": description, ...input }: FieldProps) {
   const generated = useId();
   const fieldId = id ?? generated;
   const hintId = hint ? `${fieldId}-hint` : undefined;
@@ -26,17 +26,17 @@ export function Field({ label, hint, error, className, id, ...input }: FieldProp
       )}
       <input
         id={fieldId}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={[hintId, errorId].filter(Boolean).join(" ") || undefined}
-        className={cn(
-          "min-h-control w-full rounded-md border-2 border-control-line bg-paper px-3 text-base text-ink",
-          "placeholder:text-ink-muted hover:border-ink disabled:border-line disabled:bg-sage",
-          error && "border-danger",
-        )}
         {...input}
+        aria-invalid={error ? true : input["aria-invalid"]}
+        aria-describedby={[hintId, errorId, description].filter(Boolean).join(" ") || undefined}
+        className={cn(
+          "min-h-control min-w-0 w-full rounded-md border-2 border-control-line bg-paper px-3 text-base text-ink",
+          "placeholder:text-ink-muted hover:border-ink disabled:border-line disabled:bg-sage",
+          error && "border-ink",
+        )}
       />
       {error && (
-        <p id={errorId} className="text-sm font-semibold text-danger">
+        <p id={errorId} className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold text-ink">
           {error}
         </p>
       )}

@@ -5,7 +5,7 @@ import { Landing } from "@/public/Landing";
 import { Privacy } from "@/public/Privacy";
 
 import { NotFound } from "./NotFound";
-import { GuestTestPage } from "./pages";
+import { GuestTestPage, RouteLoading } from "./pages";
 import { RootLayout } from "./RootLayout";
 
 /** Умный редирект `/` до рендера (ТЗ 7.1): без мигания лендинга на телефоне пожилого. */
@@ -35,6 +35,7 @@ const family = {
 export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
+    HydrateFallback: RouteLoading,
     children: [
       { path: "/", loader: homeLoader, element: <Landing /> },
       { path: "/privacy", element: <Privacy /> },

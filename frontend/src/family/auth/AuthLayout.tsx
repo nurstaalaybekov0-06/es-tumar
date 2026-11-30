@@ -14,7 +14,7 @@ export function AuthLayout({ title, lead, children }: { title: string; lead?: st
         <h1 ref={heading} tabIndex={-1} className="font-display text-2xl font-semibold sm:text-3xl">
           {title}
         </h1>
-        {lead && <p className="mt-3 text-ink-muted">{lead}</p>}
+        {lead && <p className="mt-3 wrap-anywhere text-ink-muted">{lead}</p>}
         <div className="mt-6">{children}</div>
       </section>
     </PublicLayout>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation } from "react-router";
 
@@ -19,6 +19,6 @@ export function RequireFamilyAuth({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (!session) return <Navigate to={loginPath(location.pathname + location.search)} replace />;
-  return children;
+  if (!session) return <Navigate to={loginPath(location.pathname + location.search + location.hash)} replace />;
+  return <Fragment key={session.user.id}>{children}</Fragment>;
 }

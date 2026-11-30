@@ -7,11 +7,13 @@ export function LoadingState({
   text,
   hint,
   headingRef,
+  nested = false,
   className,
 }: {
   text: string;
   hint?: string;
   headingRef?: Ref<HTMLHeadingElement>;
+  nested?: boolean;
   className?: string;
 }) {
   return (
@@ -21,7 +23,9 @@ export function LoadingState({
         className="mt-1 size-6 shrink-0 rounded-full border-2 border-dashed border-lake"
       />
       <div>
-        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-xl font-semibold">{text}</h1>
+        {nested ? <p className="text-xl font-semibold">{text}</p> : (
+          <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-xl font-semibold">{text}</h1>
+        )}
         {hint && <p className="mt-2 text-ink-muted">{hint}</p>}
       </div>
     </div>
