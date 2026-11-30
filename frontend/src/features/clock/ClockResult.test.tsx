@@ -1,14 +1,15 @@
 import "@/i18n";
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import input from "@/test/fixtures/clock-input.json";
 import lowEducation from "@/test/fixtures/clock-score-low-education.json";
 import score from "@/test/fixtures/clock-score.json";
 
 import type { ClockScore } from "./api";
+import { ClockDrawing } from "./ClockDrawing";
 import { ClockResult } from "./ClockResult";
 import type { ClockInput } from "./types";
 
@@ -28,6 +29,11 @@ function renderResult(result: unknown, devTools = false) {
 }
 
 describe("ClockResult (ТЗ 7.1)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it("балл, подбаллы, уровень, находки, процесс, дисклеймер", () => {
     renderResult(score);
     expect(screen.getByTestId("clock-total")).toHaveTextContent("8 из 10");
@@ -58,9 +64,42 @@ describe("ClockResult (ТЗ 7.1)", () => {
     expect(onCreateAccount).toHaveBeenCalledOnce();
   });
 
-  it("кнопка «Скачать JSON рисунка» при VITE_DEV_TOOLS", () => {
+  it("кнопка «Скачать JSON рисунка» при VITE_DEV_TOOLS сохраняет исходные данные ТЗ 8.1.3", async () => {
+    const user = userEvent.setup();
+    const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:clock");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = createObjectURL;
+      static override revokeObjectURL = revokeObjectURL;
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     renderResult(score, true);
-    expect(screen.getByRole("button", { name: "Скачать JSON рисунка" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Скачать JSON рисунка" }));
+    const [blob] = createObjectURL.mock.calls[0]!;
+    expect(blob.type).toBe("application/json");
+    const json = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+    expect(json).toBe(JSON.stringify(input));
+    expect(click.mock.contexts[0]).toHaveAttribute("download", expect.stringMatching(/^clock-.*\.json$/));
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:clock"));
+  });
+
+  it("рисунок показывает одиночное касание и пропускает отменённые штрихи", () => {
+    const drawing = input as ClockInput;
+    const stroke = drawing.strokes[0]!;
+    const { container } = render(<ClockDrawing input={{
+      ...drawing,
+      strokes: [
+        { ...stroke, undone: false, points: [[12, 34, 0, 0.5]] },
+        { ...stroke, undone: true, points: [[56, 78, 0, 0.5]] },
+      ],
+    }} />);
+    expect(container.querySelector("circle[cx='12'][cy='34']")).toBeInTheDocument();
+    expect(container.querySelectorAll("circle")).toHaveLength(1);
   });
 
   it("на экране нет запрещённых формулировок (ТЗ 11.4)", () => {
