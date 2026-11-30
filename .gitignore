@@ -17,7 +17,7 @@ venv/
 htmlcov/
 
 # Node
-node_modules/
+node_modules
 frontend/dist/
 frontend/dev-dist/
 *.tsbuildinfo

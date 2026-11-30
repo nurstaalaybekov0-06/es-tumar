@@ -31,9 +31,9 @@ if [[ -d "$ROOT/frontend" && -f "$ROOT/frontend/package.json" ]]; then
   step "frontend: typecheck"; npm run typecheck
   step "frontend: test";      npm test
   step "frontend: build";     npm run build
-  if [[ -f scripts/check-bundle-size.mjs ]]; then
-    step "frontend: размеры бандлов"
-    node scripts/check-bundle-size.mjs
+  if [[ -f scripts/check-build.mjs ]]; then
+    step "frontend: проверка сборки (SW, манифест, размеры)"
+    node scripts/check-build.mjs
   fi
 fi
 

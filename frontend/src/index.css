@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+/* Цвета и шрифты из ТЗ 5.1: текст #111 на #FFF (контраст ≥ 7:1), основное действие #1B5E20,
+   опасное #B71C1C (только SOS и тревоги). */
+@theme {
+  --font-sans: "Noto Sans", system-ui, sans-serif;
+  --color-ink: #111111;
+  --color-paper: #ffffff;
+  --color-primary: #1b5e20;
+  --color-primary-ink: #ffffff;
+  --color-danger: #b71c1c;
+  --color-danger-ink: #ffffff;
+  --color-muted: #4a4a4a;
+}
+
+html {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-paper);
+  -webkit-text-size-adjust: 100%;
+}
+
+:focus-visible {
+  outline: 3px solid #0b57d0;
+  outline-offset: 2px;
+}
