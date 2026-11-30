@@ -12,19 +12,25 @@ import hashlib
 import secrets
 import uuid
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import Any, Protocol
 
 import jwt
-from jwt import PyJWKClient
+from cryptography.hazmat.primitives.asymmetric import ec
+from jwt import PyJWK, PyJWKClient
 
 AUDIENCE = "authenticated"
 ASYMMETRIC_ALGORITHMS = ["ES256", "RS256"]
 JWKS_CACHE_SECONDS = 600
-LEEWAY_SECONDS = 30
+JWKS_RETRY_SECONDS = 5
 
 
 class InvalidTokenError(Exception):
     """Токен отсутствует, подделан, просрочен или выписан не тем проектом."""
+
+
+class JwksUnavailableError(Exception):
+    """Источник ключей временно недоступен."""
 
 
 @dataclass(frozen=True)
@@ -35,28 +41,50 @@ class AuthUser:
 
 
 class SigningKeyResolver(Protocol):
-    def key_for(self, token: str) -> Any: ...
+    def key_for(self, token: str) -> PyJWK: ...
+
+
+class _JwksClient(PyJWKClient):
+    def __init__(self, url: str) -> None:
+        # Кешируем набор с TTL: отдельные ключи PyJWT кеширует бессрочно.
+        super().__init__(url, lifespan=JWKS_CACHE_SECONDS, timeout=5)
+        self._retry_at = 0.0
+
+    def fetch_data(self) -> Any:
+        # PyJWKClient сериализует загрузки при поиске ключа. После сбоя запросы,
+        # ожидающие блокировку, не должны повторять сетевой таймаут один за другим.
+        if monotonic() < self._retry_at:
+            raise JwksUnavailableError()
+        try:
+            return super().fetch_data()
+        except (jwt.PyJWKClientError, jwt.PyJWKSetError, OSError, TypeError, ValueError):
+            self._retry_at = monotonic() + JWKS_RETRY_SECONDS
+            raise JwksUnavailableError() from None
 
 
 class JwksResolver:
     """Ключ подписи по `kid` из JWKS Supabase (сетевой запрос кешируется PyJWKClient)."""
 
     def __init__(self, jwks_url: str) -> None:
-        self._client = PyJWKClient(jwks_url, cache_keys=True, lifespan=JWKS_CACHE_SECONDS, timeout=5)
+        self._client = _JwksClient(jwks_url)
 
-    def key_for(self, token: str) -> Any:
-        return self._client.get_signing_key_from_jwt(token).key
+    def key_for(self, token: str) -> PyJWK:
+        return self._client.get_signing_key_from_jwt(token)
 
 
 class StaticJwksResolver:
     """Ключи из готового JWKS (тесты и локальная разработка)."""
 
     def __init__(self, jwks: dict[str, Any]) -> None:
-        self._keys = {k.key_id: k.key for k in jwt.PyJWKSet.from_dict(jwks).keys}
+        self._keys = {
+            key.key_id: key
+            for key in jwt.PyJWKSet.from_dict(jwks).keys
+            if key.key_id and key.public_key_use in ("sig", None)
+        }
 
-    def key_for(self, token: str) -> Any:
+    def key_for(self, token: str) -> PyJWK:
         kid = jwt.get_unverified_header(token).get("kid")
-        if kid not in self._keys:
+        if not isinstance(kid, str) or kid not in self._keys:
             raise InvalidTokenError("unknown signing key")
         return self._keys[kid]
 
@@ -65,7 +93,7 @@ class TokenVerifier:
     def __init__(
         self, supabase_url: str, resolver: SigningKeyResolver | None, hs256_secret: str = ""
     ) -> None:
-        self.issuer = f"{supabase_url.rstrip('/')}/auth/v1"
+        self.issuer = f"{supabase_url.rstrip('/')}/auth/v1" if supabase_url else ""
         self._resolver = resolver
         self._hs256_secret = hs256_secret
 
@@ -79,31 +107,38 @@ class TokenVerifier:
     def verify(self, token: str) -> AuthUser:
         """Синхронная проверка (JWKS может сходить в сеть) — вызывать из threadpool."""
         try:
-            alg = jwt.get_unverified_header(token).get("alg")
+            if not self.issuer:
+                raise InvalidTokenError("Supabase issuer is not configured")
+            header = jwt.get_unverified_header(token)
+            alg = header.get("alg")
             if alg == "HS256":
                 if not self._hs256_secret:
                     raise InvalidTokenError("HS256 tokens are not accepted")
-                key: Any = self._hs256_secret
-                algorithms = ["HS256"]
+                key: str | PyJWK = self._hs256_secret
             elif alg in ASYMMETRIC_ALGORITHMS and self._resolver is not None:
+                kid = header.get("kid")
+                if not isinstance(kid, str) or not kid:
+                    raise InvalidTokenError("invalid signing key ID")
                 key = self._resolver.key_for(token)
-                algorithms = [alg]
+                if alg == "ES256" and not (
+                    isinstance(key.key, ec.EllipticCurvePublicKey) and isinstance(key.key.curve, ec.SECP256R1)
+                ):
+                    raise InvalidTokenError("invalid ES256 signing key")
             else:
                 raise InvalidTokenError("unsupported token algorithm")
             claims = jwt.decode(
                 token,
                 key,
-                algorithms=algorithms,
+                algorithms=[alg],
                 audience=AUDIENCE,
                 issuer=self.issuer,
-                leeway=LEEWAY_SECONDS,
-                options={"require": ["exp", "sub", "aud", "iss"]},
+                options={"require": ["exp", "sub", "aud", "iss"], "strict_aud": True},
             )
-            user_id = uuid.UUID(str(claims["sub"]))
-        except InvalidTokenError:
-            raise
-        except (jwt.PyJWTError, ValueError, KeyError) as exc:
-            raise InvalidTokenError("invalid token") from exc
+            if type(claims["exp"]) is not int:
+                raise InvalidTokenError("invalid expiry")
+            user_id = uuid.UUID(claims["sub"])
+        except (jwt.PyJWTError, ValueError, RecursionError):
+            raise InvalidTokenError("invalid token") from None
         metadata = claims.get("user_metadata")
         return AuthUser(
             id=user_id,

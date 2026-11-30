@@ -37,11 +37,13 @@ def make_token(
     exp_in: int = 3600,
     aud: str = "authenticated",
     iss: str = ISSUER,
-    kid: str = KID,
+    kid: Any = KID,
     key: Any = None,
     alg: str = "ES256",
     email: str | None = "family@example.com",
     metadata: dict[str, Any] | None = None,
+    claims_overrides: dict[str, Any] | None = None,
+    omit_claim: str | None = None,
 ) -> str:
     now = int(time.time())
     claims: dict[str, Any] = {
@@ -56,8 +58,12 @@ def make_token(
         claims["email"] = email
     if metadata is not None:
         claims["user_metadata"] = metadata
+    if claims_overrides:
+        claims.update(claims_overrides)
+    if omit_claim:
+        claims.pop(omit_claim)
     signing = key if key is not None else _PRIVATE
-    return jwt.encode(claims, signing, algorithm=alg, headers={"kid": kid})
+    return jwt.encode(claims, signing, algorithm=alg, headers={"kid": kid} if kid is not None else None)
 
 
 def foreign_key() -> Any:
