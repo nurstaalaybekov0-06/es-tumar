@@ -28,7 +28,12 @@ def _database_url() -> str:
 
 
 def _configure(**kwargs: object) -> None:
-    context.configure(target_metadata=target_metadata, compare_type=True, **kwargs)  # type: ignore[arg-type]
+    context.configure(
+        target_metadata=target_metadata,
+        compare_type=True,
+        compare_server_default=True,
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 def run_migrations_offline() -> None:
@@ -45,10 +50,14 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     url = _database_url()
-    engine = create_async_engine(url, poolclass=pool.NullPool, connect_args=database_connect_args(url))
-    async with engine.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-    await engine.dispose()
+    engine = create_async_engine(
+        url, poolclass=pool.NullPool, connect_args=database_connect_args(url), hide_parameters=True
+    )
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+    finally:
+        await engine.dispose()
 
 
 def run_migrations_online() -> None:

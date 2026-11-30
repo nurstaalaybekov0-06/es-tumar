@@ -114,12 +114,12 @@ class SpeechTest(Base):
     duration_s: Mapped[float | None] = mapped_column(REAL)
     status: Mapped[str] = mapped_column(Text, nullable=False)
     transcript: Mapped[str | None] = mapped_column(Text)
-    words: Mapped[list | None] = mapped_column(JSONB)
-    metrics: Mapped[dict | None] = mapped_column(JSONB)
-    info_units: Mapped[dict | None] = mapped_column(JSONB)
+    words: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    metrics: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    info_units: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     family_count: Mapped[int | None] = mapped_column(Integer)  # «Назовите животных» на ky (8.21)
     scoring_method: Mapped[str | None] = mapped_column(Text)
-    model_versions: Mapped[dict | None] = mapped_column(JSONB)
+    model_versions: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = created_at_col()
 
 

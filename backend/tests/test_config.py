@@ -154,8 +154,8 @@ def test_test_database_url_respects_dotenv_and_process_environment(
     monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
     assert _test_database_url(file) is None
     file.write_text('export TEST_DATABASE_URL = "postgres://u@localhost/es_test" # local\n')
-    assert _test_database_url(file) == "postgres://u@localhost/es_test"
-    monkeypatch.setenv("TEST_DATABASE_URL", "postgres://u@localhost/other_test")
-    assert _test_database_url(file) == "postgres://u@localhost/other_test"
+    assert _test_database_url(file) == "postgresql+asyncpg://u@localhost/es_test"
+    monkeypatch.setenv("TEST_DATABASE_URL", "postgresql://u@localhost/other_test?sslmode=disable")
+    assert _test_database_url(file) == "postgresql+asyncpg://u@localhost/other_test?ssl=disable"
     monkeypatch.setenv("TEST_DATABASE_URL", "")
     assert _test_database_url(file) is None

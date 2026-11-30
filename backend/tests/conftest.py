@@ -10,7 +10,7 @@ import pytest
 from dotenv import dotenv_values
 from fastapi import FastAPI
 
-from app.config import Settings
+from app.config import Settings, normalize_database_url
 from app.main import create_app
 
 type ClientFactory = Callable[[FastAPI], AbstractAsyncContextManager[httpx.AsyncClient]]
@@ -20,7 +20,7 @@ def _test_database_url(env_file: Path) -> str | None:
     url = os.environ.get("TEST_DATABASE_URL")
     if url is None and env_file.is_file():
         url = dotenv_values(env_file).get("TEST_DATABASE_URL")
-    return url or None
+    return normalize_database_url(url) if url else None
 
 
 TEST_DATABASE_URL = _test_database_url(Path(__file__).resolve().parents[1] / ".env")
