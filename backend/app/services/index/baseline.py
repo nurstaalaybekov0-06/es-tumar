@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import statistics
+import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -15,6 +16,7 @@ from app.services.index.registry import Metric
 class Observation:
     day: date  # местный день результата
     value: float
+    result_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
