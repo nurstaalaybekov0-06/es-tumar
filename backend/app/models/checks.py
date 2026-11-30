@@ -128,6 +128,14 @@ class GameResult(Base):
     __table_args__ = (
         CheckConstraint(in_list("game", GAMES), name="game"),
         Index(None, "recipient_id", "game", "local_day"),
+        Index(
+            "uq_game_results_first_attempt",
+            "recipient_id",
+            "game",
+            "local_day",
+            unique=True,
+            postgresql_where=text("counts_for_index"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

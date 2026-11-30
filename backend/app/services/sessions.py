@@ -1,6 +1,6 @@
 """Правила сессий и результатов (ТЗ 8.4–8.5, 8.16, 8.22, 8.24.4).
 
-Чистые функции: текущее время и день передаются аргументами.
+Текущее время и день передаются аргументами.
 """
 
 from __future__ import annotations
@@ -8,6 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Baseline, CareRecipient
+from app.services.index.store import recompute_day
 
 
 @dataclass(frozen=True)
@@ -21,6 +27,14 @@ class SessionDecision:
 def local_day(moment: datetime, timezone: str) -> date:
     """День в часовом поясе подопечного."""
     return moment.astimezone(ZoneInfo(timezone)).date()
+
+
+def session_block_code(kind: str, support_level: str, assisted: bool) -> str | None:
+    if support_level == "supervised":
+        return "SESSIONS_DISABLED"
+    if kind == "screening" and support_level == "supported" and not assisted:
+        return "ASSISTANCE_REQUIRED"
+    return None
 
 
 def decide_session(
@@ -39,12 +53,28 @@ def decide_session(
     - самочувствие «Плохо» → исключить из нормы, причина `unwell` (ТЗ 8.22);
     - окно острого состояния → исключить, причина `acute` (ТЗ 8.24.4).
     """
-    if support_level == "supervised":
-        return SessionDecision(False, "SESSIONS_DISABLED")
-    if kind == "screening" and support_level == "supported" and not assisted:
-        return SessionDecision(False, "ASSISTANCE_REQUIRED")
+    if code := session_block_code(kind, support_level, assisted):
+        return SessionDecision(False, code)
     if acute_window_until is not None and today <= acute_window_until:
         return SessionDecision(True, excluded=True, reason="acute")
     if feeling == "bad":
         return SessionDecision(True, excluded=True, reason="unwell")
     return SessionDecision(True)
+
+
+async def refresh_index(
+    session: AsyncSession, recipient: CareRecipient, days: set[date], now: datetime
+) -> None:
+    """Обновить снимки в той же транзакции, закончив расчётом актуальной нормы."""
+    await session.flush()
+    today = local_day(now, recipient.timezone)
+    for day in sorted(days - {today}):
+        await recompute_day(session, recipient.id, day)
+    current = await recompute_day(session, recipient.id, today)
+    if current is not None:
+        # После исключения сессии для некоторых метрик может больше не хватать результатов.
+        await session.execute(
+            delete(Baseline).where(
+                Baseline.recipient_id == recipient.id, Baseline.metric_key.not_in(current.baselines)
+            )
+        )
