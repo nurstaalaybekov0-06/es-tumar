@@ -8,7 +8,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-PairingCodeStr = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+from app.schemas.recipients import DatabaseText, Gender, Locale, SupportLevel
+
+PairingCodeStr = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
 
 
 class PairingCodeOut(BaseModel):
@@ -21,13 +23,13 @@ class PairIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     code: PairingCodeStr
-    label: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
+    label: Annotated[DatabaseText, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
 
 
 class PairedRecipient(BaseModel):
     id: uuid.UUID
     display_name: str
-    locale: Literal["ru", "ky"]
+    locale: Locale
 
 
 class PairOut(BaseModel):
@@ -47,13 +49,13 @@ class DeviceMe(BaseModel):
 
     id: uuid.UUID
     display_name: str
-    locale: Literal["ru", "ky"]
-    grammatical_gender: Literal["f", "m"] | None
+    locale: Locale
+    grammatical_gender: Gender | None
     timezone: str
     home_address: str | None
     home_lat: float | None
     home_lng: float | None
-    support_level: Literal["independent", "supported", "supervised"]
+    support_level: SupportLevel
     wears_glasses: bool
     hearing_aid: bool
     show_results_to_elder: bool
