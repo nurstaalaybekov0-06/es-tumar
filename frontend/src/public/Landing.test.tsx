@@ -1,5 +1,7 @@
 import "@/i18n";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -8,18 +10,37 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "@/app/routes";
 import { setLanguage } from "@/i18n";
 import { DEVICE_TOKEN_KEY } from "@/lib/session";
+import { setSupabaseForTests } from "@/lib/supabase";
 
 const FAMILY_SESSION_KEY = "sb-ref123-auth-token";
 const familySession = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: 4_102_444_800 });
 
 function renderAt(path: string) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
-  render(<RouterProvider router={router} />);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   return router;
 }
 
-beforeEach(() => vi.stubEnv("VITE_SUPABASE_URL", "https://ref123.supabase.co"));
+beforeEach(() => {
+  vi.stubEnv("VITE_SUPABASE_URL", "https://ref123.supabase.co");
+  vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "test-key");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+  const session = { ...JSON.parse(familySession), user: { id: "u1" } };
+  setSupabaseForTests({
+    auth: {
+      initialize: async () => ({ error: null }),
+      getSession: async () => ({ data: { session } }),
+      onAuthStateChange: (callback: (event: string, value: typeof session) => void) => {
+        callback("INITIAL_SESSION", session);
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+    },
+  } as unknown as SupabaseClient);
+});
 afterEach(async () => {
+  setSupabaseForTests(undefined);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await act(() => setLanguage("ru"));
@@ -67,7 +88,7 @@ describe("лендинг (ТЗ 7.1)", () => {
   it("основные ссылки и переключатель языка доступны с клавиатуры", async () => {
     const user = userEvent.setup();
     const router = renderAt("/");
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("link", { name: "Бесплатно пройти тест часов" });
     for (const control of [
       screen.getByRole("button", { name: "Кыргызча" }),
       screen.getByRole("button", { name: "Русский" }),
@@ -87,7 +108,7 @@ describe("лендинг (ТЗ 7.1)", () => {
 
   it("в тексте лендинга нет запрещённых формулировок (ТЗ 11.4)", async () => {
     renderAt("/");
-    await screen.findByRole("heading", { level: 1 });
+    await screen.findByRole("link", { name: "Бесплатно пройти тест часов" });
     const text = document.body.textContent ?? "";
     for (const word of ["деменц", "Альцгеймер", "болезн", "тренир", "защищ"]) {
       expect(text.toLowerCase()).not.toContain(word.toLowerCase());

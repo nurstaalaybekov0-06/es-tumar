@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -9,14 +9,14 @@ import { EmptyState, ErrorState, LoadingState } from "@/ui/states";
 
 type Recipient = Schemas["RecipientListItem"];
 
-const recipientsQuery = {
-  queryKey: ["recipients"] as const,
-  queryFn: async (): Promise<Recipient[]> => {
-    const { data, error } = await api.GET("/api/recipients");
+const recipientsQuery = queryOptions({
+  queryKey: ["recipients"],
+  queryFn: async ({ signal }) => {
+    const { data, error } = await api.GET("/api/recipients", { signal });
     if (error || !data) throw new Error("recipients");
     return data;
   },
-};
+});
 
 /** `/family`: список подопечных — главное действие — открыть близкого; вторичное — добавить нового. */
 export function RecipientsPage() {
@@ -37,7 +37,7 @@ export function RecipientsPage() {
       </div>
       <div className="mt-6">
         {query.isPending ? (
-          <LoadingState text={t("common.loading")} />
+          <LoadingState nested text={t("common.loading")} />
         ) : query.isError ? (
           <ErrorState
             message={t("family.recipients.loadError")}
@@ -72,13 +72,13 @@ function RecipientCard({ recipient: r }: { recipient: Recipient }) {
       to={`/family/${r.id}`}
       className="flex h-full flex-col gap-3 rounded-md border border-line bg-paper p-4 hover:border-ink motion-safe:transition-colors motion-safe:duration-150 sm:p-5"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 wrap-anywhere">
           <h2 className="text-xl font-semibold">{r.display_name}</h2>
           <p className="text-ink-muted">{r.full_name}</p>
         </div>
         {r.unread_alerts > 0 && (
-          <span className="shrink-0 rounded-full bg-apricot-soft px-3 py-1 text-sm font-semibold text-ink">
+          <span className="rounded-full bg-apricot-soft px-3 py-1 text-sm font-semibold text-ink">
             {t("family.recipients.unread", { count: r.unread_alerts })}
           </span>
         )}

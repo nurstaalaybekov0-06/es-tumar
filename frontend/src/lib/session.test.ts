@@ -5,7 +5,10 @@ import { DEVICE_TOKEN_KEY, hasDeviceToken, hasFamilySession, resolveHomeRedirect
 const FAMILY_SESSION_KEY = "sb-abcdefgh-auth-token";
 const familySession = { access_token: "access", refresh_token: "refresh", expires_at: 4_102_444_800 };
 
-beforeEach(() => vi.stubEnv("VITE_SUPABASE_URL", "https://abcdefgh.supabase.co"));
+beforeEach(() => {
+  vi.stubEnv("VITE_SUPABASE_URL", "https://abcdefgh.supabase.co");
+  vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "test-key");
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -71,6 +74,12 @@ describe("признаки устройства", () => {
   it("считает истёкший access token с refresh token сессией для редиректа", () => {
     localStorage.setItem(FAMILY_SESSION_KEY, JSON.stringify({ ...familySession, expires_at: 1 }));
     expect(hasFamilySession()).toBe(true);
+  });
+
+  it("без ключа Supabase не перенаправляет с лендинга по старой сессии", () => {
+    vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", undefined);
+    localStorage.setItem(FAMILY_SESSION_KEY, JSON.stringify(familySession));
+    expect(hasFamilySession()).toBe(false);
   });
 
   it("без доступа к хранилищу — считаем, что ничего нет", () => {

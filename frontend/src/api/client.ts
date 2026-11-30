@@ -7,44 +7,59 @@ export function apiOrigin(apiUrl: string = import.meta.env.VITE_API_URL ?? ""): 
   return apiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 }
 
-export const api = createClient<paths>({ baseUrl: apiOrigin() });
-
 export type Schemas = components["schemas"];
 export type ApiError = Schemas["ErrorResponse"];
 
-/** Запросы кабинета семьи: всё, кроме публичных маршрутов, телефона пожилого и служебных. */
-export function isFamilyRequest(url: string): boolean {
-  const { pathname } = new URL(url, "https://es.invalid");
-  return (
-    pathname.startsWith("/api/") &&
-    !/^\/api\/(public|device|health|telegram)(\/|$)/.test(pathname)
-  );
+/** Только маршруты с авторизацией F/O (ТЗ 10). */
+export function isFamilyRequest(pathname: string): boolean {
+  return /^\/api\/(me|recipients|invites|sessions|questionnaires|journal|alerts|clock-tests)(\/|$)/.test(pathname) ||
+    /^\/api\/telegram\/(link|link-token)$/.test(pathname);
 }
 
-interface FamilyAuthHooks {
-  /** Текущий access token Supabase (или null — запрос уйдёт без него и получит 401). */
-  getAccessToken: () => Promise<string | null>;
-  /** 401 от API: сессия недействительна — выйти и отправить на вход с возвратом. */
+interface FamilyCredentials {
+  token: string;
+  sessionSignal: AbortSignal;
   onUnauthorized: () => void;
 }
 
-let hooks: FamilyAuthHooks | null = null;
+type GetFamilyCredentials = () => Promise<FamilyCredentials | null>;
+let getCredentials: GetFamilyCredentials | null = null;
 
-export function setFamilyAuth(value: FamilyAuthHooks | null): void {
-  hooks = value;
+export function setFamilyAuth(value: GetFamilyCredentials | null): void {
+  getCredentials = value;
 }
 
-export const familyAuthMiddleware: Middleware = {
-  async onRequest({ request }) {
-    if (!hooks || !isFamilyRequest(request.url) || request.headers.has("Authorization")) return undefined;
-    const token = await hooks.getAccessToken();
-    if (token) request.headers.set("Authorization", `Bearer ${token}`);
-    return request;
-  },
-  onResponse({ request, response }) {
-    if (response.status === 401 && hooks && isFamilyRequest(request.url)) hooks.onUnauthorized();
-    return undefined;
-  },
-};
+export function createFamilyAuthMiddleware(baseUrl: string): Middleware {
+  const trustedOrigin = new URL(baseUrl || "/", window.location.origin).origin;
+  const authorizedRequests = new WeakMap<Request, FamilyCredentials>();
+  return {
+    async onRequest({ request, schemaPath }) {
+      const url = new URL(request.url);
+      if (url.origin !== trustedOrigin || !isFamilyRequest(schemaPath) || !isFamilyRequest(url.pathname)) return;
+      // Проверяем также декодированный путь, по которому API маршрутизирует запрос.
+      const decoded = decodeURIComponent(url.pathname);
+      if (decoded.split("/").length !== url.pathname.split("/").length || decoded.includes("\\")) return;
+      const privateRequest = new Request(request, { cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+      const readCredentials = getCredentials;
+      if (!readCredentials || privateRequest.headers.has("Authorization")) return privateRequest;
+      const auth = await readCredentials();
+      privateRequest.signal.throwIfAborted();
+      if (auth && readCredentials === getCredentials) {
+        auth.sessionSignal.throwIfAborted();
+        privateRequest.headers.set("Authorization", `Bearer ${auth.token}`);
+        authorizedRequests.set(privateRequest, auth);
+      }
+      return privateRequest;
+    },
+    onResponse({ request, response }) {
+      const auth = authorizedRequests.get(request);
+      if (!auth) return;
+      auth.sessionSignal.throwIfAborted();
+      if (response.status === 401) auth.onUnauthorized();
+    },
+  };
+}
 
-api.use(familyAuthMiddleware);
+const apiBaseUrl = new URL(apiOrigin() || "/", window.location.origin).href;
+export const api = createClient<paths>({ baseUrl: apiBaseUrl, fetch: (request) => fetch(request) });
+api.use(createFamilyAuthMiddleware(apiBaseUrl));

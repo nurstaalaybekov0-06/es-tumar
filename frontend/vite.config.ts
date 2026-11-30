@@ -20,6 +20,8 @@ export default defineConfig({
       manifest: webManifest,
       injectManifest: {
         globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2,webmanifest}"],
+        // Авторизация семьи загружается при входе в её раздел, включая первый запуск PWA.
+        globIgnores: ["assets/supabase-*.js"],
       },
       devOptions: { enabled: false, type: "module" },
     }),

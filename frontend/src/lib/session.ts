@@ -5,6 +5,20 @@
  */
 export const DEVICE_TOKEN_KEY = "es.deviceToken";
 
+export function supabaseConfig(env: ImportMetaEnv = import.meta.env) {
+  const url = (env.VITE_SUPABASE_URL ?? "").trim();
+  const key = (env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "").trim();
+  if (!url || !key || url.includes("<ref>")) return null;
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== "https:" && protocol !== "http:") return null;
+    // Ключ Supabase по умолчанию привязан к первому сегменту имени хоста.
+    return { url, key, storageKey: `sb-${hostname.split(".")[0]}-auth-token` };
+  } catch {
+    return null;
+  }
+}
+
 function safeStorage(): Storage | null {
   try {
     return window.localStorage;
@@ -26,13 +40,10 @@ export function hasDeviceToken(storage: Storage | null = safeStorage()): boolean
 }
 
 export function hasFamilySession(storage: Storage | null = safeStorage()): boolean {
-  if (!storage) return false;
+  const config = supabaseConfig();
+  if (!storage || !config) return false;
   try {
-    const { hostname, protocol } = new URL(import.meta.env.VITE_SUPABASE_URL);
-    if (protocol !== "https:" && protocol !== "http:") return false;
-    // Ключ по умолчанию в supabase-js привязан к первому сегменту имени хоста.
-    const projectRef = hostname.split(".")[0];
-    const value = storage.getItem(`sb-${projectRef}-auth-token`);
+    const value = storage.getItem(config.storageKey);
     if (!value) return false;
     const session: unknown = JSON.parse(value);
     // Истёкший access token может быть обновлён при входе в кабинет семьи.

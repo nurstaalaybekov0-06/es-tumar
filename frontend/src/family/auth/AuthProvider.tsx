@@ -1,70 +1,151 @@
 import type { Session } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { setFamilyAuth } from "@/api/client";
 import { loginPath } from "@/lib/returnTo";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, recoveryToken } from "@/lib/supabase";
 
-import { AuthContext, type AuthState } from "./authContext";
+import { meQuery } from "../queries";
+import { AuthContext } from "./authContext";
 
-/** Сессия семьи (Supabase Auth) и подключение JWT к API; 401 → выход и вход с возвратом. */
+interface ActiveSession {
+  session: Session;
+  controller: AbortController;
+}
+
+interface SessionState {
+  loading: boolean;
+  session: Session | null;
+  sessionSignal?: AbortSignal;
+  recovering: boolean;
+}
+
+/** Сессия семьи и время жизни запросов и кеша кабинета. */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const supabase = getSupabase();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const here = useRef(location.pathname + location.search);
-  useEffect(() => {
-    here.current = location.pathname + location.search;
-  }, [location.pathname, location.search]);
-  const [state, setState] = useState<{ loading: boolean; session: Session | null }>({
+  const callbackToken = useRef(recoveryToken(location));
+  const supabase = getSupabase();
+  const here = useRef("");
+  const current = useRef<ActiveSession | null>(null);
+  const signingOut = useRef<Promise<void> | null>(null);
+  const [state, setState] = useState<SessionState>({
     loading: supabase !== null,
     session: null,
+    recovering: false,
   });
+
+  useEffect(() => {
+    here.current = location.pathname.startsWith("/auth/")
+      ? new URLSearchParams(location.search).get("next") ?? ""
+      : location.pathname + location.search + location.hash;
+  }, [location]);
+
+  const clearSession = useCallback(() => {
+    current.current?.controller.abort();
+    current.current = null;
+    queryClient.clear();
+  }, [queryClient]);
+
+  const finishRecovery = useCallback(() => {
+    setState((previous) => ({ ...previous, recovering: false }));
+  }, []);
+
+  const endSession = useCallback((destination: string) => {
+    if (signingOut.current) return signingOut.current;
+    clearSession();
+    setState({ loading: true, session: null, recovering: false });
+    const showLogin = () => setState({ loading: false, session: null, recovering: false });
+    const task = Promise.resolve()
+      .then(async () => {
+        if (destination !== "/") void navigate(destination, { replace: true });
+        await supabase?.auth.signOut({ scope: "local" });
+        // Сохраняем заглушку до ухода из кабинета, иначе guard начнёт свой переход.
+        if (destination === "/") await navigate(destination, { replace: true });
+        else showLogin();
+      })
+      .catch(() => {
+        if (destination === "/") void navigate(loginPath(), { replace: true });
+        showLogin();
+      })
+      .finally(() => {
+        signingOut.current = null;
+      });
+    signingOut.current = task;
+    return task;
+  }, [clearSession, navigate, supabase]);
+
+  const signOut = useCallback(() => endSession("/"), [endSession]);
 
   useEffect(() => {
     if (!supabase) return undefined;
     let active = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (active) setState({ loading: false, session: data.session });
+    let unsubscribe: (() => void) | undefined;
+
+    setFamilyAuth(async () => {
+      const signal = current.current?.controller.signal;
+      if (!signal) return null;
+      const { data } = await supabase.auth.getSession();
+      signal.throwIfAborted();
+      const token = data.session?.access_token;
+      if (!token || data.session?.user.id !== current.current?.session.user.id) return null;
+      return {
+        token,
+        sessionSignal: signal,
+        onUnauthorized: () => {
+          if (signal.aborted || current.current?.session.access_token !== token) return;
+          void endSession(loginPath(here.current));
+        },
+      };
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setState({ loading: false, session });
+
+    // INITIAL_SESSION приходит после обработки ссылки SDK. Обычной сохранённой
+    // сессии недостаточно, чтобы показать форму восстановления пароля.
+    void supabase.auth.initialize().then(({ error }) => {
+      if (!active) return;
+      let pendingRecovery = error ? null : callbackToken.current;
+      callbackToken.current = null;
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!active || signingOut.current) return;
+        const previous = current.current;
+        const sameUser = !!session && previous?.session.user.id === session.user.id;
+        if (!sameUser && previous) clearSession();
+        const controller = session ? (sameUser ? previous.controller : new AbortController()) : undefined;
+        current.current = session && controller ? { session, controller } : null;
+        const recovered = !!pendingRecovery && pendingRecovery === session?.access_token;
+        pendingRecovery = null;
+        setState((previousState) => ({
+          loading: false,
+          session,
+          sessionSignal: controller?.signal,
+          recovering: recovered || (sameUser && previousState.recovering),
+        }));
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+    }).catch(() => {
+      if (active) setState({ loading: false, session: null, recovering: false });
     });
+
     return () => {
       active = false;
-      data.subscription.unsubscribe();
+      unsubscribe?.();
+      setFamilyAuth(null);
+      if (current.current) clearSession();
     };
-  }, [supabase]);
+  }, [clearSession, endSession, supabase]);
 
-  const signOut = useCallback(async () => {
-    queryClient.clear(); // данные подопечных не остаются в памяти после выхода
-    await supabase?.auth.signOut({ scope: "local" });
-    setState({ loading: false, session: null });
-  }, [queryClient, supabase]);
-
-  const handlingUnauthorized = useRef(false);
+  const { sessionSignal, recovering } = state;
   useEffect(() => {
-    setFamilyAuth({
-      getAccessToken: async () => (await supabase?.auth.getSession())?.data.session?.access_token ?? null,
-      onUnauthorized: () => {
-        if (handlingUnauthorized.current) return;
-        handlingUnauthorized.current = true;
-        const returnTo = here.current;
-        void signOut().finally(() => {
-          handlingUnauthorized.current = false;
-          navigate(loginPath(returnTo), { replace: true });
-        });
-      },
-    });
-    return () => setFamilyAuth(null);
-  }, [navigate, signOut, supabase]);
+    // Первый GET создаёт профиль из метаданных регистрации (ТЗ 10.2).
+    if (sessionSignal && !recovering) void queryClient.prefetchQuery(meQuery);
+  }, [queryClient, recovering, sessionSignal]);
 
-  const value = useMemo<AuthState>(
-    () => ({ configured: supabase !== null, loading: state.loading, session: state.session, signOut }),
-    [signOut, state.loading, state.session, supabase],
+  return (
+    <AuthContext value={{ configured: supabase !== null, ...state, signOut, finishRecovery }}>
+      {children}
+    </AuthContext>
   );
-  return <AuthContext value={value}>{children}</AuthContext>;
 }

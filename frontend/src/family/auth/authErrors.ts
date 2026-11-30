@@ -18,3 +18,8 @@ export function authErrorKey(error: Pick<AuthError, "code" | "status" | "message
 
 export const MIN_PASSWORD_LENGTH = 8;
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const PHONE_PATTERN = /^(?:[+() -]*[0-9][0-9+() -]*)?$/;
+
+export function focusInvalidField(form: HTMLFormElement): void {
+  requestAnimationFrame(() => form.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus());
+}

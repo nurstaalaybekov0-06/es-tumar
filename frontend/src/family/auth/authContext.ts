@@ -6,6 +6,9 @@ export interface AuthState {
   configured: boolean;
   loading: boolean;
   session: Session | null;
+  sessionSignal?: AbortSignal;
+  recovering: boolean;
+  finishRecovery: () => void;
   signOut: () => Promise<void>;
 }
 

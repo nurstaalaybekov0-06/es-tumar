@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { LanguageSwitch } from "@/app/LanguageSwitch";
 import { cn } from "@/ui/cn";
@@ -13,6 +14,11 @@ const NAV = [
 /** Каркас кабинета семьи: шапка (знак, разделы, язык), содержимое, дисклеймер. Mobile-first. */
 export function FamilyLayout() {
   const { t } = useTranslation();
+  const main = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    main.current?.focus();
+  }, [pathname]);
   return (
     <div className="flex min-h-dvh flex-col">
       <a href="#family-main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-paper focus:p-3">
@@ -43,7 +49,7 @@ export function FamilyLayout() {
           <LanguageSwitch className="ml-auto" />
         </div>
       </header>
-      <main id="family-main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main id="family-main" ref={main} tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
         <Outlet />
       </main>
       <footer className="border-t border-line bg-paper">
