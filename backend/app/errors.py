@@ -51,11 +51,17 @@ def error_response(
     return JSONResponse({"detail": detail, "code": code}, status_code=status_code, headers=headers)
 
 
+def payload_too_large() -> JSONResponse:
+    return error_response(413, "PAYLOAD_TOO_LARGE", "Request body too large")
+
+
 async def _app_error_handler(_: Request, exc: AppError) -> JSONResponse:
     return error_response(exc.status_code, exc.code, exc.detail, exc.headers)
 
 
 async def _http_error_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+    if exc.status_code == 413:
+        return payload_too_large()
     try:
         status = HTTPStatus(exc.status_code)
     except ValueError:

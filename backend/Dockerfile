@@ -22,5 +22,5 @@ RUN useradd --create-home --uid 10001 app
 USER app
 
 EXPOSE 8000
-# За прокси Render IP клиента берётся из X-Forwarded-For: иначе rate limit (ТЗ 12) был бы общим на всех.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips='*'"]
+# На Render задайте FORWARDED_ALLOW_IPS со списком проверенных IP/CIDR прокси в цепочке входящего трафика.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-}\""]

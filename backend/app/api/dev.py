@@ -3,46 +3,59 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncScalarResult, AsyncSession
 
 from app.db import get_session
-from app.errors import not_found
+from app.errors import ErrorResponse
+from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import DigitSample
 
 MAX_SAMPLE_STROKES = 20
 MAX_SAMPLE_POINTS = 2000
 MAX_EXPORT = 10_000
+EXPORT_BATCH_SIZE = 64
 
+router = APIRouter(prefix="/dev", tags=["dev"], route_class=BodySizeLimitRoute)
 
-def require_dev_tools(request: Request) -> None:
-    if not request.app.state.settings.DEV_TOOLS:
-        raise not_found()
-
-
-router = APIRouter(prefix="/dev", tags=["dev"], dependencies=[Depends(require_dev_tools)])
-
-SamplePoint = Annotated[list[float], Field(min_length=2, max_length=4)]
+SampleValue = Annotated[FiniteFloat, Field(strict=True)]
+SamplePoint = Annotated[list[SampleValue], Field(min_length=2, max_length=4)]
+SampleStroke = Annotated[list[SamplePoint], Field(min_length=1, max_length=MAX_SAMPLE_POINTS)]
 
 
 class DigitSampleIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    label: Annotated[int, Field(ge=0, le=9)]
-    strokes: Annotated[list[list[SamplePoint]], Field(min_length=1, max_length=MAX_SAMPLE_STROKES)]
+    label: Annotated[int, Field(strict=True, ge=0, le=9)]
+    strokes: Annotated[list[SampleStroke], Field(min_length=1, max_length=MAX_SAMPLE_STROKES)]
     author: Annotated[str, Field(max_length=64)] | None = None
 
     @field_validator("strokes")
     @classmethod
-    def _limit_points(cls, strokes: list[list[list[float]]]) -> list[list[list[float]]]:
+    def _validate_strokes(cls, strokes: list[list[list[float]]]) -> list[list[list[float]]]:
         if sum(len(s) for s in strokes) > MAX_SAMPLE_POINTS:
             raise ValueError(f"too many points (> {MAX_SAMPLE_POINTS})")
+        for stroke in strokes:
+            point_size = len(stroke[0])
+            if any(len(point) != point_size for point in stroke):
+                raise ValueError("points in a stroke must have the same number of values")
         return strokes
+
+    @field_validator("author")
+    @classmethod
+    def _validate_author(cls, author: str | None) -> str | None:
+        if author is not None:
+            author.encode("utf-8")
+            if "\0" in author:
+                raise ValueError("author cannot contain a NUL character")
+        return author
 
 
 class DigitSampleCreated(BaseModel):
@@ -50,6 +63,8 @@ class DigitSampleCreated(BaseModel):
 
 
 class DigitSampleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     label: int
     strokes: list[list[list[float]]]
@@ -57,7 +72,13 @@ class DigitSampleOut(BaseModel):
     created_at: datetime
 
 
-@router.post("/digit-samples", response_model=DigitSampleCreated, status_code=201)
+@router.post(
+    "/digit-samples",
+    response_model=DigitSampleCreated,
+    status_code=201,
+    max_body_size=MAX_JSON_BODY,
+    responses={413: {"model": ErrorResponse, "description": "Тело запроса больше 1 МБ"}},
+)
 async def save_digit_sample(
     body: DigitSampleIn, session: Annotated[AsyncSession, Depends(get_session)]
 ) -> DigitSampleCreated:
@@ -70,9 +91,25 @@ async def save_digit_sample(
 @router.get("/digit-samples/export", response_model=list[DigitSampleOut])
 async def export_digit_samples(
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> list[DigitSampleOut]:
-    rows = await session.scalars(select(DigitSample).order_by(DigitSample.created_at).limit(MAX_EXPORT))
-    return [
-        DigitSampleOut(id=r.id, label=r.label, strokes=r.strokes, author=r.author, created_at=r.created_at)
-        for r in rows
-    ]
+) -> StreamingResponse:
+    query = (
+        select(DigitSample)
+        .order_by(DigitSample.created_at, DigitSample.id)
+        .limit(MAX_EXPORT)
+        .execution_options(yield_per=EXPORT_BATCH_SIZE)
+    )
+    rows = await session.stream_scalars(query)
+    return StreamingResponse(_sample_json(rows), media_type="application/json")
+
+
+async def _sample_json(rows: AsyncScalarResult[DigitSample]) -> AsyncIterator[str]:
+    try:
+        yield "["
+        separator = ""
+        async for row in rows:
+            yield separator + DigitSampleOut.model_validate(row).model_dump_json()
+            separator = ","
+        yield "]"
+    except Exception:
+        # После начала ответа ASGI-сервер журналирует ошибки потока. Не передаём ему содержимое строк БД.
+        raise RuntimeError("DIGIT_SAMPLE_EXPORT_FAILED") from None
