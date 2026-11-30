@@ -822,7 +822,6 @@ export interface components {
             hearing_aid: boolean;
             /**
              * Support Level
-             * @default independent
              * @enum {string}
              */
             support_level: "independent" | "supported" | "supervised";
@@ -954,15 +953,18 @@ export interface components {
          */
         RecipientPatch: {
             /** Display Name */
-            display_name?: string | null;
+            display_name?: string;
             /** Full Name */
-            full_name?: string | null;
+            full_name?: string;
             /** Birth Year */
             birth_year?: number | null;
-            /** Locale */
-            locale?: ("ru" | "ky") | null;
+            /**
+             * Locale
+             * @enum {string}
+             */
+            locale?: "ru" | "ky";
             /** Timezone */
-            timezone?: string | null;
+            timezone?: string;
             /** Grammatical Gender */
             grammatical_gender?: ("f" | "m") | null;
             /** Education Years */
@@ -970,13 +972,16 @@ export interface components {
             /** Reads Writes */
             reads_writes?: boolean | null;
             /** Wears Glasses */
-            wears_glasses?: boolean | null;
+            wears_glasses?: boolean;
             /** Hearing Aid */
-            hearing_aid?: boolean | null;
-            /** Support Level */
-            support_level?: ("independent" | "supported" | "supervised") | null;
+            hearing_aid?: boolean;
+            /**
+             * Support Level
+             * @enum {string}
+             */
+            support_level?: "independent" | "supported" | "supervised";
             /** Show Results To Elder */
-            show_results_to_elder?: boolean | null;
+            show_results_to_elder?: boolean;
             /** Home Address */
             home_address?: string | null;
             /** Home Lat */
@@ -984,15 +989,18 @@ export interface components {
             /** Home Lng */
             home_lng?: number | null;
             /** Safe Zone Radius M */
-            safe_zone_radius_m?: number | null;
+            safe_zone_radius_m?: number;
             /** Safe Zone Enabled */
-            safe_zone_enabled?: boolean | null;
+            safe_zone_enabled?: boolean;
             /** Fall Detection Enabled */
-            fall_detection_enabled?: boolean | null;
+            fall_detection_enabled?: boolean;
             /** Checkin Enabled */
-            checkin_enabled?: boolean | null;
-            /** Checkin Deadline */
-            checkin_deadline?: string | null;
+            checkin_enabled?: boolean;
+            /**
+             * Checkin Deadline
+             * Format: time
+             */
+            checkin_deadline?: string;
         };
         /** StrokeIn */
         StrokeIn: {

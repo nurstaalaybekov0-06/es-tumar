@@ -64,7 +64,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.token_verifier = TokenVerifier.for_supabase(settings.SUPABASE_URL, settings.SUPABASE_JWT_SECRET)
     app.state.user_rate_limiter = UserRateLimiter(settings.USER_RATE_LIMIT)
     app.state.storage = create_storage(
-        settings.SUPABASE_URL, settings.SUPABASE_SECRET_KEY, settings.STORAGE_BUCKET
+        settings.SUPABASE_URL,
+        settings.SUPABASE_SECRET_KEY,
+        settings.STORAGE_BUCKET,
+        allow_unconfigured=settings.APP_ENV != "prod",
     )
 
     # Порядок: последний добавленный — внешний. CORS снаружи, чтобы и 413/500 приходили с CORS-заголовками.
