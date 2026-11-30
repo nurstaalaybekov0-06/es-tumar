@@ -94,6 +94,8 @@ alembic check                                           # модели = схе�
 2. **Render**: New Web Service → репозиторий → Root `backend` → Runtime **Docker** → Free. Переменные из
    `backend/.env.example` с `APP_ENV=prod`, `ENABLE_INTERNAL_SCHEDULER=false`, `TELEGRAM_MODE=webhook`.
    Health check: `/api/health`. `backend/Dockerfile` сам применяет миграции (`alembic upgrade head`) при старте.
+   **Обязательно** задайте `FORWARDED_ALLOW_IPS` — IP/CIDR прокси Render (см. `backend/.env.example`), иначе лимит
+   гостевой оценки 30/ч будет общим для всех посетителей.
 3. **Vercel**: импорт репозитория → Root `frontend` → Framework Vite → переменные из `frontend/.env.example`,
    `VITE_API_URL=https://<backend>.onrender.com/api`. `engines.node` в `frontend/package.json` выбирает ветку Node 22.x.
    Проверьте в логе сборки, что версия не ниже 22.22.2. SPA-rewrite и заголовки настроены в `frontend/vercel.json`.
