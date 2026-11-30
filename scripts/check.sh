@@ -9,6 +9,7 @@ step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 if [[ -d "$ROOT/backend" ]]; then
   cd "$ROOT/backend"
   PY="${PYTHON:-.venv/bin/python}"
+  [[ "$PY" == /* ]] || PY="$PWD/$PY"
   if [[ ! -x "$PY" ]]; then
     echo "Нет venv: cd backend && python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt" >&2
     exit 1
@@ -28,7 +29,7 @@ if [[ -d "$ROOT/frontend" && -f "$ROOT/frontend/package.json" ]]; then
     npm ci
   fi
   step "frontend: schema.d.ts = схема API бэкенда"
-  node scripts/gen-api-offline.mjs --check
+  PYTHON="${PY:-${PYTHON:-}}" node scripts/gen-api-offline.mjs --check
   step "frontend: lint";      npm run lint
   step "frontend: typecheck"; npm run typecheck
   step "frontend: test";      npm test

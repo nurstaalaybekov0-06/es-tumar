@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_STROKES, normalizePressure, StrokeRecorder } from "./recorder";
+import { MAX_POINTS, MAX_STROKES, normalizePressure, StrokeRecorder } from "./recorder";
 
 function clock(start = 1000) {
   let now = start;
@@ -38,12 +38,12 @@ describe("StrokeRecorder (ТЗ 8.1.3)", () => {
   it("рисует только один указатель: второе касание (ладонь, палец) игнорируется", () => {
     const c = clock();
     const rec = new StrokeRecorder({ now: c.now });
-    expect(rec.pointerDown(1, { x: 10, y: 10, time: c.at(100) })).toBe(true);
-    expect(rec.pointerDown(2, { x: 50, y: 50, time: c.at(110) })).toBe(false);
+    expect(rec.pointerDown(1, { x: 10, y: 10, time: c.at(100) }, "pen")).toEqual([10, 10, 100, 0.5]);
+    expect(rec.pointerDown(2, { x: 50, y: 50, time: c.at(110) }, "touch")).toBeNull();
     expect(rec.pointerMove(2, [{ x: 60, y: 60, time: c.at(120) }])).toEqual([]);
     rec.pointerMove(1, [{ x: 20, y: 20, time: c.at(130) }]);
-    expect(rec.pointerUp(2)).toBe(false);
-    expect(rec.pointerUp(1)).toBe(true);
+    expect(rec.pointerUp(2)).toBeNull();
+    expect(rec.pointerUp(1)).toEqual({ endpoint: null });
     const { strokes } = rec.serialize();
     expect(strokes).toHaveLength(1);
     expect(strokes[0]?.points.map((p) => [p[0], p[1]])).toEqual([
@@ -51,7 +51,8 @@ describe("StrokeRecorder (ТЗ 8.1.3)", () => {
       [20, 20],
     ]);
     // после отпускания первого пальца можно рисовать другим указателем
-    expect(rec.pointerDown(2, { x: 30, y: 30, time: c.at(200) })).toBe(true);
+    expect(rec.pointerDown(2, { x: 30, y: 30, time: c.at(200) }, "touch")).toEqual([30, 30, 200, 0.5]);
+    expect(rec.serialize().device?.pointer_type).toBe("pen");
   });
 
   it("undo помечает последний штрих этапа undone и пишет событие, штрих не удаляется", () => {
@@ -105,10 +106,25 @@ describe("StrokeRecorder (ТЗ 8.1.3)", () => {
     expect(rec.finished).toBe(true);
     expect(rec.serialize().phases).toEqual([
       { name: "contour", shown_at: 0, done_at: 7400 },
-      { name: "numbers", shown_at: 7401, done_at: 60_900 },
-      { name: "hands", shown_at: 60_901, done_at: 80_300 },
+      { name: "numbers", shown_at: 7400, done_at: 60_900 },
+      { name: "hands", shown_at: 60_900, done_at: 80_300 },
     ]);
-    expect(rec.pointerDown(1, { x: 1, y: 1, time: c.now() })).toBe(false); // после теста не рисуем
+    expect(rec.pointerDown(1, { x: 1, y: 1, time: c.now() })).toBeNull(); // после теста не рисуем
+  });
+
+  it("отложенные точки не нарушают порядок времени и границы этапа", () => {
+    const c = clock();
+    const rec = new StrokeRecorder({ now: c.now });
+    rec.nextPhase(c.at(100));
+    rec.pointerDown(1, { x: 0, y: 0, time: c.at(90) });
+    rec.pointerMove(1, [{ x: 1, y: 1, time: c.at(110) }, { x: 2, y: 2, time: c.at(105) }]);
+    rec.pointerUp(1, { x: 3, y: 3, time: c.at(105) });
+    rec.nextPhase(c.at(105));
+    expect(rec.serialize().strokes[0]?.points.map((p) => p[2])).toEqual([100, 110, 110, 110]);
+    expect(rec.serialize().phases.slice(1)).toEqual([
+      { name: "numbers", shown_at: 100, done_at: 110 },
+      { name: "hands", shown_at: 110 },
+    ]);
   });
 
   it("сериализация совпадает с форматом ТЗ 8.1.3", () => {
@@ -123,7 +139,9 @@ describe("StrokeRecorder (ТЗ 8.1.3)", () => {
     expect(data.strokes[0]?.points[0]).toHaveLength(4);
     // копия: изменения сериализованных данных не портят рекордер
     data.strokes[0]!.points[0]![0] = -1;
+    data.phases[0]!.shown_at = -1;
     expect(rec.serialize().strokes[0]?.points[0]?.[0]).toBe(180.5);
+    expect(rec.serialize().phases[0]?.shown_at).toBe(0);
   });
 
   it("координаты за пределами холста прижимаются к границам", () => {
@@ -137,12 +155,30 @@ describe("StrokeRecorder (ТЗ 8.1.3)", () => {
   it("лимит 400 штрихов: дальше штрихи не записываются", () => {
     const c = clock();
     const rec = new StrokeRecorder({ now: c.now });
-    for (let i = 0; i < MAX_STROKES + 5; i += 1) {
+    for (let i = 0; i < MAX_STROKES; i += 1) {
       rec.pointerDown(1, { x: 1, y: 1, time: c.at(i) });
       rec.pointerUp(1);
     }
     expect(rec.serialize().strokes).toHaveLength(MAX_STROKES);
     expect(rec.limitReached).toBe(true);
+    expect(rec.undo()).toBe(true);
+    expect(rec.pointerDown(1, { x: 1, y: 1, time: c.at(MAX_STROKES) })).toBeNull();
+  });
+
+  it("лимит 20 000 точек сохраняет начало пакета и учитывает отменённые штрихи", () => {
+    const rec = new StrokeRecorder({ now: () => 0 });
+    const sample = { x: 1, y: 1, time: 1 };
+    rec.pointerDown(1, sample);
+    rec.pointerMove(1, Array.from({ length: MAX_POINTS - 2 }, () => sample));
+    const added = rec.pointerMove(1, [{ ...sample, x: 2 }, { ...sample, x: 3 }]);
+    expect(added).toEqual([[2, 1, 1, 0.5]]);
+    expect(rec.limitReached).toBe(true);
+    expect(rec.pointerUp(1, { ...sample, x: 4 })).toEqual({ endpoint: null });
+    expect(rec.clear()).toBe(true);
+    expect(rec.pointerDown(1, sample)).toBeNull();
+    const [stroke] = rec.serialize().strokes;
+    expect(stroke?.points).toHaveLength(MAX_POINTS);
+    expect(stroke?.undone).toBe(true);
   });
 
   it("normalizePressure", () => {

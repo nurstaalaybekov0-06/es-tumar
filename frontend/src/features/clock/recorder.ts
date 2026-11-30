@@ -38,7 +38,7 @@ export function normalizePressure(pressure: number | undefined): number {
 export class StrokeRecorder {
   readonly logicalSize: number;
   private readonly dpr: number;
-  private readonly pointerType: string | undefined;
+  private pointerType: string | undefined;
   private readonly userAgent: string | undefined;
   private readonly now: () => number;
   private readonly t0: number;
@@ -50,8 +50,6 @@ export class StrokeRecorder {
   private phaseIdx = 0;
   /** Время последней активности (мс от начала) — для подсказки после 3 минут бездействия. */
   lastActivity = 0;
-  /** Достигнут лимит 400 штрихов / 20 000 точек: новые точки не записываются. */
-  limitReached = false;
 
   constructor(options: RecorderOptions = {}) {
     this.logicalSize = options.logicalSize ?? LOGICAL_SIZE;
@@ -60,11 +58,11 @@ export class StrokeRecorder {
     this.userAgent = options.userAgent;
     this.now = options.now ?? (() => performance.now());
     this.t0 = this.now();
-    this.phaseTimings.push({ name: PHASES[0] as PhaseName, shown_at: 0 });
+    this.phaseTimings.push({ name: this.phase, shown_at: 0 });
   }
 
   get phase(): PhaseName {
-    return PHASES[this.phaseIdx] as PhaseName;
+    return this.phaseTimings.at(-1)?.name ?? PHASES[0];
   }
 
   get finished(): boolean {
@@ -78,49 +76,75 @@ export class StrokeRecorder {
 
   private point(s: PointerSample): Point {
     const size = this.logicalSize;
-    return [round2(clamp(s.x, 0, size)), round2(clamp(s.y, 0, size)), this.elapsed(s.time), normalizePressure(s.pressure)];
+    return [
+      round2(clamp(s.x, 0, size)),
+      round2(clamp(s.y, 0, size)),
+      Math.max(this.lastActivity, this.elapsed(s.time)),
+      normalizePressure(s.pressure),
+    ];
   }
 
-  private canAddPoints(n: number): boolean {
-    if (this.pointCount + n > MAX_POINTS) {
-      this.limitReached = true;
-      return false;
-    }
-    return true;
+  private appendPoint(stroke: StrokeIn, point: Point): void {
+    stroke.points.push(point);
+    this.pointCount += 1;
+    this.lastActivity = point[2];
+  }
+
+  /** Достигнут лимит точек или завершён последний разрешённый штрих. */
+  get limitReached(): boolean {
+    return this.pointCount === MAX_POINTS || (this.strokes.length === MAX_STROKES && !this.active);
   }
 
   /** Начало штриха. Рисует только один указатель: если штрих уже идёт, второе касание игнорируется. */
-  pointerDown(pointerId: number, sample: PointerSample): boolean {
-    if (this.finished || this.active) return false;
-    if (this.strokes.length >= MAX_STROKES || !this.canAddPoints(1)) {
-      this.limitReached = true;
-      return false;
-    }
-    const stroke: StrokeIn = { phase: this.phase, undone: false, points: [this.point(sample)] };
+  pointerDown(pointerId: number, sample: PointerSample, pointerType?: string): Point | null {
+    if (this.finished || this.active || this.limitReached) return null;
+    const stroke: StrokeIn = { phase: this.phase, undone: false, points: [] };
+    const point = this.point(sample);
     this.strokes.push(stroke);
-    this.pointCount += 1;
+    this.appendPoint(stroke, point);
     this.active = { pointerId, stroke };
-    this.lastActivity = this.elapsed(sample.time);
-    return true;
+    if (pointerType) this.pointerType ||= pointerType;
+    return point;
   }
 
   /** Точки движения (включая getCoalescedEvents). Возвращает добавленные точки для отрисовки. */
-  pointerMove(pointerId: number, samples: PointerSample[]): Point[] {
-    if (!this.active || this.active.pointerId !== pointerId || samples.length === 0) return [];
-    if (!this.canAddPoints(samples.length)) return [];
-    const added = samples.map((s) => this.point(s));
-    this.active.stroke.points.push(...added);
-    this.pointCount += added.length;
-    this.lastActivity = added[added.length - 1]?.[2] ?? this.lastActivity;
+  pointerMove(pointerId: number, samples: readonly PointerSample[]): Point[] {
+    if (!this.active || this.active.pointerId !== pointerId) return [];
+    const { stroke } = this.active;
+    const added: Point[] = [];
+    for (const sample of samples) {
+      if (this.pointCount === MAX_POINTS) break;
+      const point = this.point(sample);
+      this.appendPoint(stroke, point);
+      added.push(point);
+    }
     return added;
   }
 
-  /** Конец штриха (pointerup / pointercancel / уход указателя). */
-  pointerUp(pointerId: number, sample?: PointerSample): boolean {
-    if (!this.active || this.active.pointerId !== pointerId) return false;
-    if (sample) this.pointerMove(pointerId, [sample]);
+  /** Конец штриха. Для обычного pointerup сохраняет конечную позицию, если она изменилась. */
+  pointerUp(pointerId: number, sample?: PointerSample): { endpoint: Point | null } | null {
+    if (!this.active || this.active.pointerId !== pointerId) return null;
+    const { stroke } = this.active;
+    const last = this.activePoint;
+    let endpoint: Point | null = null;
+    if (sample && this.pointCount < MAX_POINTS) {
+      const point = this.point(sample);
+      if (point[0] !== last?.[0] || point[1] !== last?.[1]) {
+        this.appendPoint(stroke, point);
+        endpoint = point;
+      }
+    }
+    this.lastActivity = Math.max(this.lastActivity, this.elapsed(sample?.time));
     this.active = null;
-    return true;
+    return { endpoint };
+  }
+
+  get activePointerId(): number | null {
+    return this.active?.pointerId ?? null;
+  }
+
+  get activePoint(): Point | undefined {
+    return this.active?.stroke.points.at(-1);
   }
 
   get isDrawing(): boolean {
@@ -141,8 +165,8 @@ export class StrokeRecorder {
     const last = [...this.strokes].reverse().find((s) => s.phase === this.phase && !s.undone);
     if (!last) return false;
     last.undone = true;
-    this.events.push({ type: "undo", phase: this.phase, t: this.elapsed(time) });
-    this.lastActivity = this.elapsed(time);
+    this.lastActivity = Math.max(this.lastActivity, this.elapsed(time));
+    this.events.push({ type: "undo", phase: this.phase, t: this.lastActivity });
     return true;
   }
 
@@ -152,21 +176,21 @@ export class StrokeRecorder {
     const current = this.activeStrokes();
     if (current.length === 0) return false;
     for (const s of current) s.undone = true;
-    this.events.push({ type: "clear", phase: this.phase, t: this.elapsed(time) });
-    this.lastActivity = this.elapsed(time);
+    this.lastActivity = Math.max(this.lastActivity, this.elapsed(time));
+    this.events.push({ type: "clear", phase: this.phase, t: this.lastActivity });
     return true;
   }
 
   /** «Готово»: закрыть текущий этап и показать следующий. Возвращает true, если этапы закончились. */
   nextPhase(time: number = this.now()): boolean {
     if (this.finished) return true;
-    if (this.active) this.active = null;
-    const t = this.elapsed(time);
-    const current = this.phaseTimings[this.phaseIdx];
-    if (current) current.done_at = Math.max(t, current.shown_at);
+    const t = Math.max(this.lastActivity, this.elapsed(time));
+    this.active = null;
+    const current = this.phaseTimings.at(-1);
+    if (current) current.done_at = t;
     this.phaseIdx += 1;
     const next = PHASES[this.phaseIdx];
-    if (next) this.phaseTimings.push({ name: next, shown_at: t + 1 });
+    if (next) this.phaseTimings.push({ name: next, shown_at: t });
     this.lastActivity = t;
     return this.finished;
   }
@@ -184,7 +208,7 @@ export class StrokeRecorder {
       canvas: { width: this.logicalSize, height: this.logicalSize, dpr: this.dpr },
       device,
       phases: this.phaseTimings.map((p) => ({ ...p })),
-      strokes: this.strokes.filter((s) => s.points.length > 0).map((s) => ({ ...s, points: s.points.map((p) => [...p] as Point) })),
+      strokes: this.strokes.map((s) => ({ ...s, points: s.points.map((p): Point => [...p]) })),
       events: this.events.map((e) => ({ ...e })),
     };
   }

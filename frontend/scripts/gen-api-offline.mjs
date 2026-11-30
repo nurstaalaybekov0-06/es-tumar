@@ -1,40 +1,75 @@
-// Типы API из схемы бэкенда без запуска сервера (CLAUDE.md: типы — только из schema.d.ts).
-//   node scripts/gen-api-offline.mjs          — перегенерировать src/api/schema.d.ts
-//   node scripts/gen-api-offline.mjs --check  — упасть, если schema.d.ts устарел относительно бэкенда
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+// Типы API из схемы бэкенда без запуска сервера.
+//   npm run gen:api:offline          — перегенерировать src/api/schema.d.ts
+//   npm run gen:api:offline -- --check — проверить актуальность файла
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve, sep } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const backend = resolve(root, "../backend");
-const python = process.env.PYTHON || resolve(backend, ".venv/bin/python");
-const check = process.argv.includes("--check");
+const cache = resolve(root, ".cache");
 const target = resolve(root, "src/api/schema.d.ts");
+const pythonSetting = process.env.PYTHON || resolve(backend, ".venv/bin/python");
+const python = pythonSetting.includes(sep) ? resolve(pythonSetting) : pythonSetting;
 
-if (!existsSync(python)) {
-  console.error(`gen-api: нет Python бэкенда (${python}); задайте PYTHON`);
-  process.exit(check ? 0 : 1);
-}
-mkdirSync(resolve(root, ".cache"), { recursive: true });
-const specPath = resolve(root, ".cache/openapi.json");
-const spec = execFileSync(python, ["-m", "app.scripts.export_openapi"], {
-  cwd: backend,
-  env: { ...process.env, TEST_DATABASE_URL: "" },
-  maxBuffer: 32 * 1024 * 1024,
-});
-writeFileSync(specPath, spec);
+// Сохраняем порядок ключей FastAPI, чтобы результат совпадал с `npm run gen:api`.
+// DEV_TOOLS выключен, схема описывает API обычного приложения.
+const exportOpenApi = `
+import json
+from app.config import Settings
+from app.main import create_app
 
-const out = check ? resolve(root, ".cache/schema.check.d.ts") : target;
-execFileSync(resolve(root, "node_modules/.bin/openapi-typescript"), [specPath, "-o", out], { stdio: "ignore" });
+print(json.dumps(create_app(Settings(_env_file=None, DEV_TOOLS=False)).openapi(), ensure_ascii=False))
+`;
 
-if (check) {
-  const fresh = readFileSync(out, "utf8");
-  const current = existsSync(target) ? readFileSync(target, "utf8") : "";
-  if (fresh !== current) {
-    console.error("gen-api: src/api/schema.d.ts устарел — выполните `npm run gen:api:offline` и закоммитьте");
-    process.exit(1);
+function run(stage, command, args, options) {
+  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options });
+  if (result.status !== 0) {
+    const details = result.error?.message || result.stderr.trim() || result.stdout.trim() || result.signal;
+    throw new Error(`${stage}${details ? `\n${details}` : ""}`);
   }
-  console.log("gen-api: schema.d.ts актуален");
-} else {
-  console.log(`gen-api: ${out}`);
+  return result.stdout;
+}
+
+function generate(check) {
+  mkdirSync(cache, { recursive: true });
+  const temp = mkdtempSync(resolve(cache, "gen-api-"));
+  try {
+    const specPath = resolve(temp, "openapi.json");
+    const out = resolve(temp, "schema.d.ts");
+    // Запуск из временной папки исключает влияние backend/.env и настроек окружения приложения.
+    const spec = run(`не удалось получить OpenAPI (${python}); проверьте PYTHON и зависимости бэкенда`,
+      python, ["-c", exportOpenApi], {
+        cwd: temp,
+        env: { PATH: process.env.PATH, PYTHONPATH: backend, PYTHONIOENCODING: "utf-8" },
+      });
+    writeFileSync(specPath, spec);
+
+    const require = createRequire(import.meta.url);
+    const cli = resolve(dirname(require.resolve("openapi-typescript/package.json")), "bin/cli.js");
+    run("ошибка openapi-typescript", process.execPath, [cli, specPath, "-o", out], { cwd: root });
+
+    if (check) {
+      if (!existsSync(target) || readFileSync(out, "utf8") !== readFileSync(target, "utf8").replace(/\r\n/g, "\n")) {
+        throw new Error("src/api/schema.d.ts отсутствует или устарел — выполните `npm run gen:api:offline` и закоммитьте файл");
+      }
+      console.log("gen-api: schema.d.ts актуален");
+    } else {
+      renameSync(out, target);
+      console.log(`gen-api: ${target}`);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+try {
+  const args = process.argv.slice(2);
+  const check = args.length === 1 && args[0] === "--check";
+  if (args.length && !check) throw new Error("использование: npm run gen:api:offline -- [--check]");
+  generate(check);
+} catch (error) {
+  console.error(`gen-api: ${error.message}`);
+  process.exitCode = 1;
 }

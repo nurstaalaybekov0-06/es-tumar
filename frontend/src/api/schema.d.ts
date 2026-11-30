@@ -57,15 +57,15 @@ export interface components {
         };
         /** Canvas */
         Canvas: {
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
             /**
              * Dpr
              * @default 1
              */
             dpr: number;
-            /** Height */
-            height: number;
-            /** Width */
-            width: number;
         };
         /**
          * ClockInput
@@ -74,77 +74,69 @@ export interface components {
         ClockInput: {
             canvas: components["schemas"]["Canvas"];
             device?: components["schemas"]["DeviceInfo"] | null;
-            /** Events */
-            events?: components["schemas"]["EventIn"][];
             /** Phases */
             phases: components["schemas"]["PhaseTiming"][];
             /** Strokes */
             strokes: components["schemas"]["StrokeIn"][];
+            /** Events */
+            events?: components["schemas"]["EventIn"][];
         };
         /** ClockScoreResponse */
         ClockScoreResponse: {
-            contour: components["schemas"]["SubScore"];
-            detected: components["schemas"]["Detected"];
-            /** Education Note */
-            education_note?: string | null;
-            /** Findings */
-            findings: components["schemas"]["FindingOut"][];
-            hands: components["schemas"]["SubScore"];
-            /** Level */
-            level: ("ok" | "attention" | "concern") | null;
-            /** Level Text */
-            level_text: string;
+            /** Total */
+            total: number;
             /**
              * Max
              * @default 10
              */
             max: number;
+            contour: components["schemas"]["SubScore"];
+            numbers: components["schemas"]["SubScore"];
+            hands: components["schemas"]["SubScore"];
+            /** Level */
+            level: ("ok" | "attention" | "concern") | null;
+            /** Level Text */
+            level_text: string;
+            /** Education Note */
+            education_note?: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            process: components["schemas"]["ProcessOut"];
+            detected: components["schemas"]["Detected"];
             /** Model Version */
             model_version: string;
-            numbers: components["schemas"]["SubScore"];
-            process: components["schemas"]["ProcessOut"];
-            /** Total */
-            total: number;
         };
         /** Detected */
         Detected: {
             circle: components["schemas"]["DetectedCircle"];
+            /** Numbers */
+            numbers: components["schemas"]["DetectedNumberOut"][];
+            /** Missing */
+            missing: number[];
+            /** Unrecognized */
+            unrecognized: components["schemas"]["BBoxOut"][];
             /** Expected Positions */
             expected_positions: components["schemas"]["ExpectedPosition"][];
             /** Hands */
             hands: components["schemas"]["DetectedHand"][];
-            /** Missing */
-            missing: number[];
-            /** Numbers */
-            numbers: components["schemas"]["DetectedNumberOut"][];
-            /** Unrecognized */
-            unrecognized: components["schemas"]["BBoxOut"][];
         };
         /** DetectedCircle */
         DetectedCircle: {
-            /** Coverage */
-            coverage: number;
             /** Cx */
             cx: number;
             /** Cy */
             cy: number;
-            /** Fitted */
-            fitted: boolean;
             /** R */
             r: number;
+            /** Coverage */
+            coverage: number;
             /** Roundness Err */
             roundness_err: number;
+            /** Fitted */
+            fitted: boolean;
         };
         /** DetectedHand */
         DetectedHand: {
-            /** Angle */
-            angle: number;
-            /** Length R */
-            length_r: number;
-            /** Status */
-            status: ("ok" | "minor" | "gross") | null;
-            /** Target */
-            target: number | null;
             /**
              * Type
              * @enum {string}
@@ -152,17 +144,29 @@ export interface components {
             type: "hour" | "minute" | "extra";
             /** X1 */
             x1: number;
-            /** X2 */
-            x2: number;
             /** Y1 */
             y1: number;
+            /** X2 */
+            x2: number;
             /** Y2 */
             y2: number;
+            /** Angle */
+            angle: number;
+            /** Target */
+            target: number | null;
+            /** Status */
+            status: ("ok" | "minor" | "gross") | null;
+            /** Length R */
+            length_r: number;
         };
         /** DetectedNumberOut */
         DetectedNumberOut: {
-            /** Angle Err */
-            angle_err: number;
+            /** N */
+            n: number;
+            /** Cx */
+            cx: number;
+            /** Cy */
+            cy: number;
             /** Bbox */
             bbox: [
                 number,
@@ -172,19 +176,15 @@ export interface components {
             ];
             /** Conf */
             conf: number;
-            /** Cx */
-            cx: number;
-            /** Cy */
-            cy: number;
-            /** Decoded With Context */
-            decoded_with_context: boolean;
-            /** N */
-            n: number;
+            /** Angle Err */
+            angle_err: number;
             /**
              * Status
              * @enum {string}
              */
             status: "ok" | "misplaced";
+            /** Decoded With Context */
+            decoded_with_context: boolean;
         };
         /** DeviceInfo */
         DeviceInfo: {
@@ -195,13 +195,18 @@ export interface components {
         };
         /** ErrorResponse */
         ErrorResponse: {
-            /** Code */
-            code: string;
             /** Detail */
             detail: string;
+            /** Code */
+            code: string;
         };
         /** EventIn */
         EventIn: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "undo" | "clear";
             /**
              * Phase
              * @enum {string}
@@ -209,11 +214,6 @@ export interface components {
             phase: "contour" | "numbers" | "hands";
             /** T */
             t: number;
-            /**
-             * Type
-             * @enum {string}
-             */
-            type: "undo" | "clear";
         };
         /** ExpectedPosition */
         ExpectedPosition: {
@@ -228,37 +228,35 @@ export interface components {
         FindingOut: {
             /** Code */
             code: string;
-            /** Params */
-            params: {
-                [key: string]: unknown;
-            };
             /**
              * Severity
              * @enum {string}
              */
             severity: "ok" | "info" | "minor" | "major";
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
             /** Text */
             text: string;
         };
         /** HealthResponse */
         HealthResponse: {
             /**
-             * Db
-             * @enum {string}
-             */
-            db: "ok" | "error";
-            /**
              * Status
              * @enum {string}
              */
             status: "ok" | "degraded";
+            /**
+             * Db
+             * @enum {string}
+             */
+            db: "ok" | "error";
             /** Version */
             version: string;
         };
         /** PhaseTiming */
         PhaseTiming: {
-            /** Done At */
-            done_at?: number | null;
             /**
              * Name
              * @enum {string}
@@ -266,53 +264,58 @@ export interface components {
             name: "contour" | "numbers" | "hands";
             /** Shown At */
             shown_at: number;
+            /** Done At */
+            done_at?: number | null;
         };
         /** ProcessOut */
         ProcessOut: {
-            /** Anchoring */
-            anchoring: boolean;
-            /** Clear Count */
-            clear_count: number;
-            /** Contour Time S */
-            contour_time_s: number | null;
-            /** Digit Order */
-            digit_order: number[];
-            /** Hands Time S */
-            hands_time_s: number | null;
-            /** Ink Time S */
-            ink_time_s: number;
-            /** Latency Contour S */
-            latency_contour_s: number | null;
-            /** Latency Hands S */
-            latency_hands_s: number | null;
-            /** Latency Numbers S */
-            latency_numbers_s: number | null;
-            /** Long Pauses */
-            long_pauses: number;
-            /** Mean Speed */
-            mean_speed: number | null;
-            /** Numbers Time S */
-            numbers_time_s: number | null;
-            /** Stroke Count */
-            stroke_count: number;
-            /** Think Ratio */
-            think_ratio: number | null;
-            /** Think Time S */
-            think_time_s: number;
             /** Total Time S */
             total_time_s: number | null;
+            /** Contour Time S */
+            contour_time_s: number | null;
+            /** Numbers Time S */
+            numbers_time_s: number | null;
+            /** Hands Time S */
+            hands_time_s: number | null;
+            /** Latency Contour S */
+            latency_contour_s: number | null;
+            /** Latency Numbers S */
+            latency_numbers_s: number | null;
+            /** Latency Hands S */
+            latency_hands_s: number | null;
+            /** Ink Time S */
+            ink_time_s: number;
+            /** Think Time S */
+            think_time_s: number;
+            /** Think Ratio */
+            think_ratio: number | null;
+            /** Long Pauses */
+            long_pauses: number;
             /** Undo Count */
             undo_count: number;
+            /** Clear Count */
+            clear_count: number;
+            /** Stroke Count */
+            stroke_count: number;
+            /** Anchoring */
+            anchoring: boolean;
+            /** Digit Order */
+            digit_order: number[];
+            /** Mean Speed */
+            mean_speed: number | null;
         };
         /** StrokeIn */
         StrokeIn: {
-            /** Label */
-            _label?: string | null;
             /**
              * Phase
              * @enum {string}
              */
             phase: "contour" | "numbers" | "hands";
+            /**
+             * Undone
+             * @default false
+             */
+            undone: boolean;
             /** Points */
             points: [
                 number,
@@ -320,18 +323,15 @@ export interface components {
                 number,
                 number
             ][];
-            /**
-             * Undone
-             * @default false
-             */
-            undone: boolean;
+            /** Label */
+            _label?: string | null;
         };
         /** SubScore */
         SubScore: {
-            /** Max */
-            max: number;
             /** Score */
             score: number;
+            /** Max */
+            max: number;
         };
     };
     responses: never;

@@ -13,6 +13,8 @@ export function useStrokeRecorder(options: RecorderOptions = {}) {
       }),
   );
   const [version, bump] = useReducer((v: number) => v + 1, 0);
+  // Окончание штриха обновляет кнопки и статус, холст уже нарисовал этот штрих.
+  const [, refresh] = useReducer((v: number) => v + 1, 0);
 
   const undo = useCallback(() => {
     if (recorder.undo()) bump();
@@ -26,5 +28,5 @@ export function useStrokeRecorder(options: RecorderOptions = {}) {
     return done;
   }, [recorder]);
 
-  return { recorder, version, undo, clear, nextPhase, refresh: bump };
+  return { recorder, version, undo, clear, nextPhase, refresh };
 }

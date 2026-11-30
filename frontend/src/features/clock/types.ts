@@ -8,4 +8,4 @@ export type ClockEvent = Schemas["EventIn"];
 export type PhaseName = StrokeIn["phase"];
 export type Point = StrokeIn["points"][number];
 
-export const PHASES: readonly PhaseName[] = ["contour", "numbers", "hands"];
+export const PHASES = ["contour", "numbers", "hands"] as const satisfies readonly PhaseName[];

@@ -1,10 +1,10 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { LINE_WIDTH_CSS, toLogical } from "./geometry";
 import type { PointerSample, StrokeRecorder } from "./recorder";
 import type { Point } from "./types";
 
-const INK = "#111111";
+const INK = "#111";
 
 const CANVAS_STYLE: CSSProperties = {
   touchAction: "none",
@@ -30,83 +30,127 @@ function sample(e: PointerEvent | ReactPointerEvent, rect: DOMRect, size: number
   return p ? { ...p, time: e.timeStamp, pressure: e.pressure } : null;
 }
 
+function currentDpr(): number {
+  return window.devicePixelRatio || 1;
+}
+
+function subscribeDpr(onChange: () => void): () => void {
+  let query: MediaQueryList | undefined;
+  const watchResolution = () => {
+    query?.removeEventListener("change", watchResolution);
+    query = window.matchMedia?.(`(resolution: ${currentDpr()}dppx)`);
+    query?.addEventListener("change", watchResolution);
+    onChange();
+  };
+  watchResolution();
+  window.addEventListener("resize", onChange);
+  return () => {
+    query?.removeEventListener("change", watchResolution);
+    window.removeEventListener("resize", onChange);
+  };
+}
+
+function drawDot(ctx: CanvasRenderingContext2D, point: Point): void {
+  ctx.beginPath();
+  ctx.arc(point[0], point[1], ctx.lineWidth / 2, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+function drawSegment(ctx: CanvasRenderingContext2D, start: Point, points: readonly Point[], offset = 0): void {
+  if (points.length <= offset) return;
+  ctx.beginPath();
+  ctx.moveTo(start[0], start[1]);
+  for (let i = offset; i < points.length; i += 1) {
+    const [x, y] = points[i]!;
+    ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
 /** Квадратный холст рисования (ТЗ 8.1.2): Pointer Events, один указатель, логические координаты, DPR. */
 export function ClockCanvas({ recorder, version, side, label, onStrokeEnd }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const lastPoint = useRef<Point | null>(null);
+  const contextRef = useRef<CanvasRenderingContext2D | null>(null);
   const size = recorder.logicalSize;
-
-  const context = () => canvasRef.current?.getContext("2d") ?? null;
+  const dpr = useSyncExternalStore(subscribeDpr, currentDpr, () => 1);
 
   // Полная перерисовка: смена размера, undo, clear, новый этап.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(side * dpr);
-    canvas.height = Math.round(side * dpr);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const scale = (side * dpr) / size;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const pixels = Math.round(side * dpr);
+    if (canvas.width !== pixels) canvas.width = pixels;
+    if (canvas.height !== pixels) canvas.height = pixels;
+    const ctx = (contextRef.current = canvas.getContext("2d"));
+    if (!ctx || side <= 0) return;
+    ctx.setTransform(canvas.width / size, 0, 0, canvas.height / size, 0, 0);
     ctx.clearRect(0, 0, size, size);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.strokeStyle = INK;
     ctx.fillStyle = INK;
     ctx.lineWidth = (LINE_WIDTH_CSS * size) / side;
-    for (const stroke of recorder.visibleStrokes()) {
-      const pts = stroke.points;
-      const first = pts[0];
+    for (const { points } of recorder.visibleStrokes()) {
+      const first = points[0];
       if (!first) continue;
-      ctx.beginPath();
-      ctx.moveTo(first[0], first[1]);
-      if (pts.length === 1) ctx.lineTo(first[0] + 0.01, first[1]);
-      for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
-      ctx.stroke();
+      drawDot(ctx, first);
+      drawSegment(ctx, first, points, 1);
     }
-  }, [recorder, version, side, size]);
+  }, [recorder, version, side, size, dpr]);
 
-  const drawSegment = (points: Point[]) => {
-    const ctx = context();
-    if (!ctx || points.length === 0) return;
-    ctx.beginPath();
-    const start = lastPoint.current ?? points[0];
-    if (!start) return;
-    ctx.moveTo(start[0], start[1]);
-    for (const p of points) ctx.lineTo(p[0], p[1]);
-    ctx.stroke();
-    lastPoint.current = points[points.length - 1] ?? lastPoint.current;
-  };
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      const id = recorder.activePointerId;
+      if (id === null) return;
+      recorder.pointerUp(id);
+      if (canvas?.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
+    };
+  }, [recorder]);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 || recorder.activePointerId !== null || recorder.limitReached) return;
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const s = sample(e, rect, size);
-    if (!s || !recorder.pointerDown(e.pointerId, s)) return; // второй палец, ладонь — игнорируем
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    const stroke = recorder.visibleStrokes().at(-1);
-    const first = stroke?.points[0];
-    lastPoint.current = first ?? null;
-    if (first) drawSegment([first]);
-  };
-
-  const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!recorder.isDrawing) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const native = e.nativeEvent;
-    const events = typeof native.getCoalescedEvents === "function" ? native.getCoalescedEvents() : [];
-    const samples = (events.length > 0 ? events : [native])
-      .map((ev) => sample(ev, rect, size))
-      .filter((s): s is PointerSample => s !== null);
-    drawSegment(recorder.pointerMove(e.pointerId, samples));
+    const canvas = e.currentTarget;
+    const s = sample(e, canvas.getBoundingClientRect(), size);
+    const first = s && recorder.pointerDown(e.pointerId, s, e.pointerType);
+    if (!first) return;
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "NotFoundError") throw error;
+    }
+    const ctx = contextRef.current;
+    if (ctx) drawDot(ctx, first);
   };
 
   const finish = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (recorder.pointerUp(e.pointerId)) {
-      lastPoint.current = null;
-      onStrokeEnd?.();
+    if (e.pointerId !== recorder.activePointerId) return;
+    const last = recorder.activePoint;
+    const end = e.type === "pointerup" ? sample(e, e.currentTarget.getBoundingClientRect(), size) : null;
+    const result = recorder.pointerUp(e.pointerId, end ?? undefined);
+    if (!result) return;
+    const ctx = contextRef.current;
+    if (ctx && last && result.endpoint) drawSegment(ctx, last, [result.endpoint]);
+    onStrokeEnd?.();
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerId !== recorder.activePointerId || recorder.limitReached) return;
+    if (e.pointerType === "mouse" && (e.buttons & 1) === 0) {
+      finish(e);
+      return;
     }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const native = e.nativeEvent;
+    const events = native.getCoalescedEvents?.();
+    const samples = (events?.length ? events : [native])
+      .map((ev) => sample(ev, rect, size))
+      .filter((s): s is PointerSample => s !== null);
+    const last = recorder.activePoint;
+    const added = recorder.pointerMove(e.pointerId, samples);
+    const ctx = contextRef.current;
+    if (ctx && last) drawSegment(ctx, last, added);
   };
 
   return (
@@ -115,15 +159,16 @@ export function ClockCanvas({ recorder, version, side, label, onStrokeEnd }: Pro
       role="img"
       aria-label={label}
       data-testid="clock-canvas"
-      width={side}
-      height={side}
-      className="rounded-lg border-2 border-line bg-paper"
+      className="rounded-lg bg-paper ring-2 ring-line"
       style={{ ...CANVAS_STYLE, width: side, height: side }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={finish}
       onPointerCancel={finish}
       onLostPointerCapture={finish}
+      onPointerLeave={(e) => {
+        if (!e.currentTarget.hasPointerCapture?.(e.pointerId)) finish(e);
+      }}
       onContextMenu={(e) => e.preventDefault()}
     />
   );
