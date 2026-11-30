@@ -31,10 +31,8 @@ if [[ -d "$ROOT/frontend" && -f "$ROOT/frontend/package.json" ]]; then
   step "frontend: typecheck"; npm run typecheck
   step "frontend: test";      npm test
   step "frontend: build";     npm run build
-  if [[ -f scripts/check-build.mjs ]]; then
-    step "frontend: проверка сборки (SW, манифест, размеры)"
-    node scripts/check-build.mjs
-  fi
+  step "frontend: проверка сборки (SW, манифест, иконки)"
+  node scripts/check-build.mjs
 fi
 
 printf '\n\033[1;32mВсе проверки пройдены\033[0m\n'

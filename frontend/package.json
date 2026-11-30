@@ -7,13 +7,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
+    "dev": "vite --configLoader native",
+    "build": "tsc -b && vite build --configLoader native",
+    "preview": "vite preview --configLoader native",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc -b --pretty",
-    "test": "vitest run",
-    "test:watch": "vitest",
+    "test": "vitest run --configLoader native",
+    "test:watch": "vitest --configLoader native",
     "gen:api": "openapi-typescript http://localhost:8000/openapi.json -o src/api/schema.d.ts",
     "gen:icons": "pwa-assets-generator"
   },

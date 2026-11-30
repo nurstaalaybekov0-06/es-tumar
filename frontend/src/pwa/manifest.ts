@@ -8,7 +8,7 @@ export const webManifest: Partial<ManifestOptions> & { icons: ManifestOptions["i
   name: "Эс",
   short_name: "Эс",
   description: "Эс помогает заметить изменения памяти и вовремя показать человека врачу",
-  lang: "ky",
+  lang: "ru",
   start_url: "/",
   scope: "/",
   display: "standalone",

@@ -1,51 +1,56 @@
 import { describe, expect, it } from "vitest";
 
+import { i18n } from "./index";
 import ky from "./ky.json";
 import ru from "./ru.json";
 
 type Tree = { [key: string]: string | Tree };
+const { _review, ...kyTranslations } = ky;
 
-/** Плоский список ключей вида `elder.tile.call`; служебные ключи-маркеры (`_review`) не считаются. */
-export function flattenKeys(tree: Tree, prefix = ""): string[] {
+/** Проверяем и строки, и структуру разделов, включая пустые. */
+function keyShape(tree: Tree): Tree {
+  return Object.fromEntries(Object.entries(tree).map(([key, value]) => [
+    key,
+    typeof value === "string" ? "" : keyShape(value),
+  ]));
+}
+
+function translationEntries(tree: Tree, prefix = ""): [string, string][] {
   return Object.entries(tree).flatMap(([key, value]) => {
-    if (key.startsWith("_")) return [];
     const path = prefix ? `${prefix}.${key}` : key;
-    return typeof value === "string" ? [path] : flattenKeys(value, path);
+    return typeof value === "string" ? [[path, value]] : translationEntries(value, path);
   });
 }
 
 describe("i18n: ru.json и ky.json", () => {
   it("наборы ключей совпадают (ТЗ 11.1)", () => {
-    const ruKeys = new Set(flattenKeys(ru as Tree));
-    const kyKeys = new Set(flattenKeys(ky as Tree));
-    expect([...ruKeys].filter((k) => !kyKeys.has(k))).toEqual([]);
-    expect([...kyKeys].filter((k) => !ruKeys.has(k))).toEqual([]);
+    expect(keyShape(kyTranslations)).toEqual(keyShape(ru));
   });
 
   it("кыргызские тексты помечены как черновики", () => {
-    expect((ky as Tree)._review).toBe("native speaker check needed");
+    expect(_review).toBe("native speaker check needed");
+    expect(i18n.hasResourceBundle("ky", "_review")).toBe(false);
   });
 
   it("нет пустых строк", () => {
-    for (const [name, tree] of [["ru", ru], ["ky", ky]] as const) {
-      const empty = flattenKeys(tree as Tree).filter((path) => {
-        const value = path.split(".").reduce<string | Tree>((node, part) => (node as Tree)[part] as Tree, tree as Tree);
-        return typeof value !== "string" || value.trim() === "";
-      });
+    for (const [name, tree] of [["ru", ru], ["ky", kyTranslations]] as const) {
+      const empty = translationEntries(tree).filter(([, value]) => !value.trim()).map(([path]) => path);
       expect(empty, name).toEqual([]);
     }
   });
 
-  it("есть все неймспейсы из ТЗ 11.1", () => {
+  it("i18next загружает все неймспейсы из ТЗ 11.1", () => {
     for (const ns of ["common", "elder", "family", "clock", "games", "speech", "reminders", "safety", "faces", "report"]) {
-      expect(ru).toHaveProperty(ns);
-      expect(ky).toHaveProperty(ns);
+      expect(i18n.hasResourceBundle("ru", ns), ns).toBe(true);
+      expect(i18n.hasResourceBundle("ky", ns), ns).toBe(true);
     }
   });
 
-  it("сломанный перевод ловится: лишний ключ даёт расхождение", () => {
-    const broken: Tree = { ...(ky as Tree), extra: { only: "ky" } };
-    const ruKeys = new Set(flattenKeys(ru as Tree));
-    expect(flattenKeys(broken).filter((k) => !ruKeys.has(k))).toEqual(["extra.only"]);
+  it("сравнение замечает лишние ключи, пропуски и разный тип узла", () => {
+    const { yes: _yes, ...commonWithoutYes } = kyTranslations.common;
+    expect(keyShape({ ...kyTranslations, extra: { only: "ky" } })).not.toEqual(keyShape(ru));
+    expect(keyShape({ ...kyTranslations, common: commonWithoutYes })).not.toEqual(keyShape(ru));
+    expect(keyShape({ ...kyTranslations, common: "" })).not.toEqual(keyShape(ru));
+    expect(keyShape({ ...kyTranslations, _extra: {} })).not.toEqual(keyShape(ru));
   });
 });
