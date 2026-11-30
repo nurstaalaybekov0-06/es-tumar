@@ -103,14 +103,13 @@ export function GuestTest() {
   const lang = isLanguage(i18n.language) ? i18n.language : "ru";
   const request = useRef<AbortController | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const statusRef = useRef<HTMLElement>(null);
   const [step, setStep] = useState<Step>(() => {
     const saved = loadSaved();
     return saved ? { kind: "result", saved } : { kind: "intro" };
   });
 
   useLayoutEffect(() => {
-    (headingRef.current ?? statusRef.current)?.focus();
+    headingRef.current?.focus();
   }, [step.kind]);
 
   useLayoutEffect(() => () => {
@@ -153,7 +152,7 @@ export function GuestTest() {
             <h1 ref={headingRef} tabIndex={-1} className="font-display text-3xl font-semibold">{t("guest.title")}</h1>
             <p className="text-lg">{t("guest.intro")}</p>
             <p className="rounded-md border-l-4 border-lake bg-lake-soft px-4 py-3">{t("guest.notDiagnosis")}</p>
-            <Button size="lg" block className="sm:w-auto sm:min-w-64" onClick={() => setStep({ kind: "education" })}>
+            <Button size="lg" className="self-start max-sm:w-full sm:min-w-64" onClick={() => setStep({ kind: "education" })}>
               {t("guest.start")}
             </Button>
           </section>
@@ -190,21 +189,25 @@ export function GuestTest() {
     case "analyzing":
       return (
         <PublicLayout>
-          <section ref={statusRef} tabIndex={-1} aria-label={t("guest.analyzing")}>
-            <LoadingState text={t("guest.analyzing")} className="py-24 text-xl" />
-          </section>
+          <LoadingState
+            text={t("guest.analyzing")}
+            hint={t("guest.analyzingHint")}
+            headingRef={headingRef}
+            className="mt-6 max-w-xl"
+          />
         </PublicLayout>
       );
     case "error":
       return (
         <PublicLayout>
-          <section ref={statusRef} tabIndex={-1} aria-label={t(`guest.errors.${step.key}`)} className="max-w-xl py-10">
+          <section className="max-w-xl py-6">
+            <h1 ref={headingRef} tabIndex={-1} className="mb-6 font-display text-3xl font-semibold">{t("guest.title")}</h1>
             <ErrorState
               message={t(`guest.errors.${step.key}`)}
               actions={
                 <>
-                  <Button onClick={() => void submit(step.input, step.years)}>{t("guest.retry")}</Button>
-                  <Button variant="neutral" onClick={() => setStep({ kind: "intro" })}>
+                  <Button className="max-sm:w-full" onClick={() => void submit(step.input, step.years)}>{t("guest.retry")}</Button>
+                  <Button variant="quiet" onClick={() => setStep({ kind: "intro" })}>
                     {t("guest.result.again")}
                   </Button>
                 </>

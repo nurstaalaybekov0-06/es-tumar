@@ -158,7 +158,7 @@ export function ClockCanvas({ recorder, version, side, label, onStrokeEnd }: Pro
       role="img"
       aria-label={label}
       data-testid="clock-canvas"
-      className="rounded-lg bg-paper text-ink ring-2 ring-line"
+      className="rounded-lg bg-paper text-ink ring-2 ring-control-line"
       style={{ ...CANVAS_STYLE, width: side, height: side }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

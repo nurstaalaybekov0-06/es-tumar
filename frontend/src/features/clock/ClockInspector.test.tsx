@@ -80,7 +80,10 @@ describe("ClockInspector (ТЗ 8.1.9, 8.1.10)", () => {
     await user.click(missing);
     expect(missing).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("4?")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Показать разбор" }));
+    const toggle = screen.getByRole("button", { name: "Разбор на рисунке" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByTestId("clock-overlay")).not.toBeInTheDocument();
   });
 
@@ -259,7 +262,7 @@ describe("ClockInspector (ТЗ 8.1.9, 8.1.10)", () => {
     };
     const phases = data.phases.map((phase) => ({ ...phase, shown_at: phase.shown_at + 500, done_at: (phase.done_at ?? phase.shown_at) + 500 }));
     render(<ClockInspector input={{ ...data, phases, strokes: [], events: [] }} detected={noInk} />);
-    expect(screen.getByText("В этой попытке нет штрихов.")).toBeInTheDocument();
+    expect(screen.getByText("В этой попытке нет штрихов. Если хотите нарисовать часы, пройдите тест ещё раз.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Повтор рисования" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "1×" })).toBeDisabled();
     const overlay = screen.getByTestId("clock-overlay");

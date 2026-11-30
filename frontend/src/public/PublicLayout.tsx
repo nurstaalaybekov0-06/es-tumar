@@ -11,6 +11,7 @@ export function PublicLayout({
   wide = false,
   homeLink = true,
   showDisclaimer = true,
+  showPrivacyLink = true,
 }: {
   children: ReactNode;
   wide?: boolean;
@@ -18,6 +19,7 @@ export function PublicLayout({
   homeLink?: boolean;
   /** Страница уже показывает дисклеймер рядом с результатом — в подвале не повторяем. */
   showDisclaimer?: boolean;
+  showPrivacyLink?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -36,9 +38,11 @@ export function PublicLayout({
       <footer className="border-t border-line bg-paper">
         <div className={`mx-auto flex w-full flex-col gap-2 px-4 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6 ${wide ? "max-w-6xl" : "max-w-3xl"}`}>
           {showDisclaimer && <p className="max-w-prose">{t("common.disclaimer")}</p>}
-          <Link to="/privacy" className="font-semibold text-lake underline-offset-4 hover:underline">
-            {t("landing.privacy")}
-          </Link>
+          {showPrivacyLink && (
+            <Link to="/privacy" className="flex min-h-control-small w-fit items-center rounded-sm font-semibold text-lake underline underline-offset-4 hover:text-ink">
+              {t("landing.privacy")}
+            </Link>
+          )}
         </div>
       </footer>
     </div>

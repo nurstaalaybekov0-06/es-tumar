@@ -114,7 +114,7 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
 
   // При подсказке или длинной инструкции холст занимает оставшееся место.
   return (
-    <main className="mx-auto flex h-dvh max-w-[640px] flex-col gap-2 px-4 py-3">
+    <main className="mx-auto flex h-dvh max-w-clock-test flex-col gap-2 px-4 py-3">
       <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-3">
         <p className="text-sm font-semibold text-ink-muted">{t("clock.phaseOf", { n: phaseIndex + 1 })}</p>
         <h1 ref={headingRef} tabIndex={-1} className="col-span-2 row-start-2 text-lg leading-snug font-semibold sm:text-xl">
@@ -152,13 +152,13 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
           }}
         />
       </div>
-      <div className="grid shrink-0 grid-cols-2 gap-2">
-        <Button className="col-span-2" onClick={onDone}>
+      <div className="grid shrink-0 grid-cols-2 gap-4">
+        <Button size="lg" className="col-span-2" onClick={onDone}>
           {t("clock.done")}
         </Button>
         <Button
           variant="neutral"
-          className="px-3! text-base! leading-tight"
+          size="compact"
           onClick={() => {
             undo();
             setHint(false);
@@ -169,7 +169,7 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
         </Button>
         <Button
           variant="neutral"
-          className="px-3! text-base! leading-tight"
+          size="compact"
           onClick={() => {
             clear();
             setHint(false);
@@ -188,15 +188,15 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
           event.preventDefault();
           closeConfirmation();
         }}
-        className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-md border-2 border-ink bg-paper p-4 text-ink shadow-overlay backdrop:bg-ink/40"
+        className="fixed inset-4 m-auto w-auto max-w-sm rounded-md border-2 border-control-line bg-paper p-4 text-ink shadow-overlay backdrop:bg-ink/40"
       >
         <p id={confirmTitleId} className="text-lg font-semibold">{t("clock.emptyConfirm")}</p>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <Button variant="neutral" className="px-3! text-base!" onClick={closeConfirmation}>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <Button variant="neutral" size="compact" onClick={closeConfirmation}>
             {t("clock.emptyNo")}
           </Button>
           <Button
-            className="px-3! text-base!"
+            size="compact"
             onClick={() => {
               closeConfirmation();
               advance();

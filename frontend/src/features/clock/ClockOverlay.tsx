@@ -46,7 +46,7 @@ export function ClockOverlay({ detected, layers }: { detected: Detected; layers:
           {Array.isArray(detected.missing) && detected.missing.map((n) => {
             const pos = expected.find((e) => e.n === n);
             return pos && (
-              <text key={n} x={pos.x} y={pos.y} textAnchor="middle" dominantBaseline="central" fontSize={20} fontWeight={700} fill={C.wrong}>
+              <text key={n} x={pos.x} y={pos.y} textAnchor="middle" dominantBaseline="central" className="text-overlay-missing font-bold" fill={C.wrong}>
                 {n}?
               </text>
             );
@@ -63,7 +63,7 @@ export function ClockOverlay({ detected, layers }: { detected: Detected; layers:
                 {target && (
                   <line x1={cx} y1={cy} x2={target[0]} y2={target[1]} stroke={C.ok} strokeWidth={2.5} strokeDasharray="6 5" />
                 )}
-                <text x={h.x2 + (h.x2 >= cx ? 8 : -8)} y={h.y2 - 6} textAnchor={h.x2 >= cx ? "start" : "end"} fontSize={14} fill={C.lake} fontWeight={600}>
+                <text x={h.x2 + (h.x2 >= cx ? 8 : -8)} y={h.y2 - 6} textAnchor={h.x2 >= cx ? "start" : "end"} className="text-overlay-angle font-semibold" fill={C.lake}>
                   {Math.round(h.angle)}°
                 </text>
               </g>

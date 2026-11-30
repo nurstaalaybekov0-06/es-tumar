@@ -21,8 +21,8 @@ export function LanguageSwitch({ className = "" }: { className?: string }) {
           aria-pressed={current === lang}
           onClick={() => void setLanguage(lang)}
           className={cn(
-            "min-h-11 rounded-full px-4 text-sm font-semibold transition-colors duration-150",
-            current === lang ? "bg-primary text-on-primary" : "text-ink hover:bg-primary-soft",
+            "min-h-control-small rounded-full px-4 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-150",
+            current === lang ? "bg-primary text-on-primary hover:bg-primary-hover" : "text-ink hover:bg-primary-soft",
           )}
         >
           {t(`common.language.${lang}`)}

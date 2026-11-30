@@ -16,7 +16,7 @@ export function HeroClock() {
 
   return (
     <figure className="flex flex-col items-center gap-4">
-      <div className="relative w-full max-w-[22rem]">
+      <div className="w-full max-w-clock-figure">
         <svg viewBox={`0 0 ${size} ${size}`} className="h-auto w-full" role="img" aria-label={t("landing.heroAlt")}>
           <circle cx={size / 2} cy={size / 2} r={size / 2 - 2} fill="var(--color-paper)" />
           <g fill="none" stroke="var(--color-ink)" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round">
@@ -27,7 +27,7 @@ export function HeroClock() {
           <g
             data-testid="hero-overlay"
             aria-hidden={!overlay}
-            className="transition-opacity duration-200 ease-out"
+            className="motion-safe:transition-opacity motion-safe:duration-200 ease-out"
             style={{ opacity: overlay ? 1 : 0 }}
           >
             <circle cx={circle.cx} cy={circle.cy} r={circle.r} fill="none" stroke="var(--color-lake)" strokeWidth={2} strokeDasharray="6 6" />
@@ -61,10 +61,10 @@ export function HeroClock() {
           </g>
         </svg>
       </div>
-      <Button variant="neutral" aria-pressed={overlay} onClick={() => setOverlay((v) => !v)}>
+      <Button variant="neutral" size="compact" aria-pressed={overlay} onClick={() => setOverlay((v) => !v)}>
         {overlay ? t("landing.heroHide") : t("landing.heroShow")}
       </Button>
-      <figcaption className="max-w-[22rem] text-center text-sm text-ink-muted">{t("landing.heroCaption")}</figcaption>
+      <figcaption className="max-w-clock-figure text-sm text-ink-muted">{t("landing.heroCaption")}</figcaption>
     </figure>
   );
 }

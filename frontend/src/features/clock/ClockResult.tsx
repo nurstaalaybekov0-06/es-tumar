@@ -65,7 +65,8 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
     <article
       className={cn(
         "grid gap-8 py-4 [grid-template-areas:'head'_'draw'_'find'_'proc'_'act']",
-        "lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-x-12 lg:py-8 lg:[grid-template-areas:'head_draw'_'find_draw'_'proc_draw'_'._act'] lg:[grid-template-rows:auto_auto_1fr_auto]",
+        "md:grid-cols-2 md:gap-x-6 md:[grid-template-areas:'head_draw'_'find_draw'_'proc_draw'_'._act'] md:[grid-template-rows:auto_auto_1fr_auto]",
+        "lg:grid-cols-[minmax(0,1fr)_var(--container-result-drawing)] lg:gap-x-12 lg:py-8",
       )}
     >
       <header className="[grid-area:head]">
@@ -79,17 +80,17 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
           {level.text}
         </p>
         {level.note && <p lang={lang} className="mt-2 text-base text-ink-muted">{level.note}</p>}
-        <dl className="mt-6 grid grid-cols-3 gap-3">
+        <dl className="mt-6 grid grid-cols-3 gap-2">
           {parts.map(([key, sub]) => (
-            <div key={key} className="rounded-md border border-line bg-paper px-3 py-3">
-              <dt className="text-sm text-ink-muted">{t(`guest.result.${key}`)}</dt>
-              <dd className="text-xl font-semibold">{t("guest.result.subscore", { score: sub.score, max: sub.max })}</dd>
+            <div key={key} className="rounded-md border border-line bg-paper p-2 sm:p-3">
+              <dt className="wrap-anywhere text-sm text-ink-muted">{t(`guest.result.${key}`)}</dt>
+              <dd className="text-lg font-semibold lg:text-xl">{t("guest.result.subscore", { score: sub.score, max: sub.max })}</dd>
             </div>
           ))}
         </dl>
       </header>
 
-      <Card className="self-start p-3 [grid-area:draw] sm:p-4">
+      <Card className="self-start [grid-area:draw]">
         <h2 className="px-1 pb-2 text-lg font-semibold">{t("guest.result.drawing")}</h2>
         <ClockInspector input={input} detected={result.detected} />
       </Card>
@@ -98,14 +99,16 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
         <h2 id="findings-title" className="text-xl font-semibold">
           {t("guest.result.findings")}
         </h2>
-        <ul lang={lang} className="mt-3 flex flex-col gap-2">
-          {result.findings.map((f, i) => (
-            <li key={`${f.code}-${i}`} className="flex gap-3">
-              <span aria-hidden="true" className={cn("mt-2.5 size-2.5 shrink-0 rounded-full", MARK[f.severity] ?? MARK.info)} />
-              <span>{f.text}</span>
-            </li>
-          ))}
-        </ul>
+        {result.findings.length > 0 ? (
+          <ul lang={lang} className="mt-3 flex flex-col gap-2">
+            {result.findings.map((f, i) => (
+              <li key={`${f.code}-${i}`} className="flex gap-3">
+                <span aria-hidden="true" className={cn("mt-2.5 size-2.5 shrink-0 rounded-full", MARK[f.severity] ?? MARK.info)} />
+                <span>{f.text}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-3 text-ink-muted">{t("guest.result.noFindings")}</p>}
       </section>
 
       <section aria-labelledby="process-title" className="[grid-area:proc]">
@@ -123,7 +126,7 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
         <Button size="lg" block onClick={onCreateAccount}>
           {t("guest.result.createAccount")}
         </Button>
-        <Button size="lg" variant="secondary" block onClick={onAgain}>
+        <Button variant="quiet" onClick={onAgain}>
           {t("guest.result.again")}
         </Button>
         {devTools && (

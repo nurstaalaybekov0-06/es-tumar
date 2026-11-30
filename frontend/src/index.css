@@ -16,6 +16,7 @@
   --color-paper: #ffffff;
   --color-sage: #f2f5f0;
   --color-line: #d3dbd1;
+  --color-control-line: #748074;
   --color-primary: #1b5e20;
   --color-primary-hover: #154a19;
   --color-primary-soft: #e4efe4;
@@ -51,6 +52,8 @@
   --text-3xl--line-height: 1.12;
   --text-display: 3.5rem;
   --text-display--line-height: 1.05;
+  --text-overlay-angle: 1.25rem;
+  --text-overlay-missing: 1.5rem;
 
   /* Шкала интерфейса пожилого (ТЗ 5.1) */
   --text-elder: 1.375rem;
@@ -75,10 +78,15 @@
 
   /* Высоты элементов управления */
   --spacing-control: 3rem; /* 48 px — кнопки и поля кабинета */
+  --spacing-control-small: 2.75rem; /* 44 px — переключатели и шкала */
   --spacing-control-lg: 4.5rem; /* 72 px — главные кнопки и кнопки пожилого */
 
+  --container-clock-test: 40rem;
+  --container-clock-figure: 22rem;
+  --container-hero-heading: 18ch;
+  --container-result-drawing: 24rem;
+
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --animate-spin-slow: spin 1.4s linear infinite;
 }
 
 @layer base {
@@ -108,9 +116,13 @@
   }
 
   /* Фокус виден на любом фоне: кольцо цвета «көл» с отступом */
-  :focus-visible {
+  :focus-visible:not([tabindex="-1"]) {
     outline: 3px solid var(--color-lake);
     outline-offset: 2px;
+  }
+
+  [tabindex="-1"]:focus-visible {
+    outline: none;
   }
 
   @media (prefers-reduced-motion: reduce) {

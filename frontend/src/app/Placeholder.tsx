@@ -1,19 +1,13 @@
 import { useTranslation } from "react-i18next";
+import { useMatch } from "react-router";
 
-import { PublicLayout } from "@/public/PublicLayout";
-import { ButtonLink } from "@/ui/Button";
+import { PublicNotice } from "@/public/PublicNotice";
 
 /** Временная страница для разделов следующих задач (вход семьи, телефон пожилого). */
 export function Placeholder() {
   const { t } = useTranslation();
-  return (
-    <PublicLayout>
-      <section className="py-10">
-        <p className="max-w-prose text-xl">{t("common.soon")}</p>
-        <ButtonLink to="/" variant="secondary" className="mt-8">
-          {t("common.toMain")}
-        </ButtonLink>
-      </section>
-    </PublicLayout>
-  );
+  const isLogin = useMatch("/auth/login");
+  return isLogin
+    ? <PublicNotice title={t("auth.loginTitle")} message={t("common.soon")} />
+    : <PublicNotice title={t("common.soon")} />;
 }
