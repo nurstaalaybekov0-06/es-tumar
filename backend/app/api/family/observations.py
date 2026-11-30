@@ -294,6 +294,14 @@ async def list_journal(
 async def create_journal_entry(
     rid: uuid.UUID, body: JournalIn, member: Member, session: Session, request: Request
 ) -> JournalEntryOut:
+    recipient = await session.scalar(
+        select(CareRecipient)
+        .join(CareCircleMember, CareCircleMember.recipient_id == CareRecipient.id)
+        .where(CareRecipient.id == rid, CareCircleMember.user_id == member.user_id)
+        .with_for_update(of=(CareRecipient, CareCircleMember), key_share=True)
+    )
+    if recipient is None:
+        raise not_found()
     now = datetime.now(UTC)
     occurred_at = body.occurred_at or now
     if occurred_at > now + config.JOURNAL_FUTURE_SKEW or occurred_at < now - config.JOURNAL_MAX_AGE:
@@ -314,12 +322,10 @@ async def create_journal_entry(
     out = _entry_out(entry, names.get(member.user_id), member.user_id, member.is_owner)
     messages: list[Outgoing] = []
     if entry.kind == "sudden_confusion":  # R4 — сразу (ТЗ 8.24.4)
-        recipient = await session.get(CareRecipient, rid, with_for_update=True)
-        if recipient is not None:
-            payload = {"source": "journal", "entry_id": str(entry.id), "occurred_at": occurred_at.isoformat()}
-            messages.append(
-                await trigger_r4(session, recipient, occurred_at=occurred_at, payload=payload, now=now)
-            )
+        payload = {"source": "journal", "entry_id": str(entry.id)}
+        message = await trigger_r4(session, recipient, occurred_at=occurred_at, payload=payload, now=now)
+        if message is not None:
+            messages.append(message)
     messages += await refresh_signals(session, rid, now)
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
@@ -339,12 +345,15 @@ async def delete_journal_entry(
         raise AppError(
             403, "AUTHOR_OR_OWNER_ONLY", "Only the author or the circle owner can delete this entry"
         )
+    recipient = await session.get(CareRecipient, entry.recipient_id, with_for_update={"key_share": True})
+    if recipient is None:
+        raise not_found()
     removed = await session.scalar(
         delete(JournalEntry).where(JournalEntry.id == entry_id).returning(JournalEntry.id)
     )
     if removed is None:  # параллельное удаление
         raise not_found()
-    messages = await refresh_signals(session, entry.recipient_id, datetime.now(UTC))
+    messages = await refresh_signals(session, recipient.id, datetime.now(UTC))
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
     return Response(status_code=204)

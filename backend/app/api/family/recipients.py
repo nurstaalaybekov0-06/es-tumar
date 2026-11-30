@@ -19,6 +19,7 @@ from app.schemas.recipients import (
     RecipientOut,
 )
 from app.services.signal_store import refresh_signals
+from app.services.signals import stored_level_at
 from app.services.storage import Storage, recipient_prefix
 from app.services.telegram import deliver
 
@@ -30,6 +31,9 @@ UNREAD_SEVERITIES = ("warning", "critical")  # баннер и бейдж — т
 
 def _out(recipient: CareRecipient, role: str) -> RecipientOut:
     fields = {name: getattr(recipient, name) for name in RecipientOut.model_fields if name != "role"}
+    fields["signal_level"] = stored_level_at(
+        recipient.signals or {}, datetime.now(UTC), default=recipient.signal_level
+    )
     return RecipientOut.model_validate({**fields, "role": role})
 
 
@@ -74,6 +78,7 @@ async def list_recipients(user: CurrentUser, session: Session) -> list[Recipient
             CareRecipient.full_name,
             CareRecipient.support_level,
             CareRecipient.signal_level,
+            CareRecipient.signals,
             CareRecipient.last_seen_at,
             latest_index.label("index_value"),
             unread.label("unread_alerts"),
@@ -83,7 +88,14 @@ async def list_recipients(user: CurrentUser, session: Session) -> list[Recipient
         .where(CareCircleMember.user_id == user.id)
         .order_by(CareRecipient.created_at, CareRecipient.id)
     )
-    return [RecipientListItem.model_validate(row) for row in rows.mappings()]
+    now = datetime.now(UTC)
+    items = []
+    for row in rows.mappings():
+        fields = dict(row)
+        stored = fields.pop("signals")
+        fields["signal_level"] = stored_level_at(stored or {}, now, default=fields["signal_level"])
+        items.append(RecipientListItem.model_validate(fields))
+    return items
 
 
 async def _load_for_member(
@@ -95,7 +107,7 @@ async def _load_for_member(
         .where(CareRecipient.id == rid, CareCircleMember.user_id == user_id)
     )
     if for_update:
-        query = query.with_for_update(of=(CareRecipient, CareCircleMember))
+        query = query.with_for_update(of=(CareRecipient, CareCircleMember), key_share=True)
     row = (await session.execute(query)).one_or_none()
     if row is None:
         raise not_found()
@@ -118,12 +130,12 @@ async def patch_recipient(
         recipient.support_level_changed_at = datetime.now(UTC)
     for field, value in body.items():
         setattr(recipient, field, value)
-    result = _out(recipient, role)
     messages = []
-    if {"support_level", "education_years"} & set(body):
-        # От режима зависит источник «Тесты», от образования — сила сигнала `clock_drop` (ТЗ 8.24).
+    if {"support_level", "education_years", "timezone"} & body.keys():
+        # Режим скрывает тесты, образование определяет силу clock_drop, часовой пояс — ночные события.
         await session.flush()
         messages = await refresh_signals(session, rid, datetime.now(UTC))
+    result = _out(recipient, role)
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
     return result

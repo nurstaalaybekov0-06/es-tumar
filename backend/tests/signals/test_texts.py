@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from app.i18n.signals import LEVELS, REASONS, SOURCES, reason_text
 from app.i18n.telegram import TEMPLATES, render
 from app.services.signals import LEVELS as LEVEL_KEYS
 from app.services.signals import SOURCES as SOURCE_KEYS
+from app.services.telegram import LogTelegramSender
 
 REASON_CODES = {
     "decline",
@@ -42,7 +45,9 @@ def test_reason_params_are_filled() -> None:
     assert reason_text("ru", {"code": "medication_adherence", "params": {"percent": 72}}).endswith(
         "72% случаев за 30 дней"
     )
-    assert reason_text("ky", {"code": "gds", "params": {"score": 7.0}}) == "Маанай суроонамасы: 7 упай"
+    assert reason_text("ky", {"code": "gds", "params": {"score": 7.0}}) == (
+        "Маанай суроонамасы: маанайдын төмөндөшүнүн белгилери болушу мүмкүн (7)"
+    )
     for lang in ("ru", "ky"):
         for code in REASON_CODES:
             text = reason_text(
@@ -57,3 +62,20 @@ def test_templates_render_without_placeholders() -> None:
         for template in TEMPLATES[lang]:
             text = render(lang, template, name="Апа", params=params)
             assert "Апа" in text and "{" not in text
+
+
+def test_signal_notifications_are_gender_neutral_and_include_context_for_decline() -> None:
+    for lang, context in (
+        ("ru", "сон, самочувствие, лекарства и стресс"),
+        ("ky", "уйку, ден соолук, дарылар"),
+    ):
+        reasons = [{"code": key} for key in ("decline", "journal_got_lost", "journal_not_recognized", "lost")]
+        text = render(lang, "signal_level_up", name="Апа", params={"level": "visit", "reasons": reasons})
+        assert context in text
+        assert all(ending not in text for ending in ("(а)", "(ась)", "диагноз", "деменция"))
+
+
+async def test_telegram_off_logs_only_message_text(caplog) -> None:
+    with caplog.at_level(logging.INFO, logger="app.services.telegram"):
+        await LogTelegramSender().send_message(123456789, "Тестовое сообщение")
+    assert caplog.messages == ["TELEGRAM_OFF Тестовое сообщение"]

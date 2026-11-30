@@ -29,6 +29,20 @@ SIGNAL_ALERT_KINDS = (
 )
 
 
+def _alert_fact(kind: str, severity: str, created_at: datetime, payload: dict) -> AlertFact:
+    occurred_at = None
+    if kind == "acute_change":
+        timestamp = payload.get("occurred_at")
+        if isinstance(timestamp, str):
+            try:
+                parsed = datetime.fromisoformat(timestamp)
+                if parsed.tzinfo is not None:
+                    occurred_at = parsed
+            except ValueError:
+                pass  # Для старых тревог без времени события остаётся время создания.
+    return AlertFact(kind, severity, created_at, bool(payload.get("resolved_at")), occurred_at)
+
+
 async def load_facts(session: AsyncSession, recipient_id: uuid.UUID, now: datetime) -> Facts:
     since = now - signals.WINDOW
     alerts = await session.execute(
@@ -77,7 +91,7 @@ async def load_facts(session: AsyncSession, recipient_id: uuid.UUID, now: dateti
     ).one()
     return Facts(
         alerts=tuple(
-            AlertFact(kind, severity, created_at, resolved=bool((payload or {}).get("resolved_at")))
+            _alert_fact(kind, severity, created_at, payload or {})
             for kind, severity, created_at, payload in alerts.tuples()
         ),
         questionnaires=tuple(
@@ -103,21 +117,26 @@ async def compute(session: AsyncSession, recipient: CareRecipient, now: datetime
 async def refresh_signals(session: AsyncSession, recipient_id: uuid.UUID, now: datetime) -> list[Outgoing]:
     """Пересчитать и сохранить уровень. Повышение — одно сообщение, понижение — ни одного (ТЗ 8.24.2).
 
-    - `urgent`: сообщение уже отправило правило R4 (`acute_change`) — второго не шлём;
-    - `visit` и выше с причиной в наблюдениях семьи: тревога `observation_flag` и её сообщение;
+    - `urgent`: уведомление отправляет правило R4 (`acute_change`);
+    - новый повод для визита из наблюдений семьи: тревога `observation_flag`;
     - иначе: сообщение о новом уровне (тревоги источников уже существуют).
     """
-    recipient = await session.get(CareRecipient, recipient_id, with_for_update=True)
+    # FOR NO KEY UPDATE сериализует пересчёты и совместим с FK при записи фактов.
+    recipient = await session.get(
+        CareRecipient, recipient_id, with_for_update={"key_share": True}, populate_existing=True
+    )
     if recipient is None:
         return []
     result = await compute(session, recipient, now)
-    previous = recipient.signal_level
+    previous = signals.stored_level_at(recipient.signals or {}, now, default=recipient.signal_level)
     recipient.signal_level = result.level
     recipient.signals = result.to_json(now)
-    if signals.level_rank(result.level) <= signals.level_rank(previous) or result.level == "urgent":
+    previous_rank = signals.level_rank(previous)
+    if signals.level_rank(result.level) <= previous_rank:
         return []
     observations = result.sources["observations"]
-    if signals.level_rank(result.level) >= signals.level_rank("visit") and observations.status == "warn":
+    routine = signals.routine_level(sum(s.status == "warn" for s in result.sources.values()), result.strong)
+    if routine == "visit" and observations.status == "warn" and previous_rank < signals.level_rank("visit"):
         reasons = [r.to_json() for r in observations.reasons]
         alert = Alert(
             recipient_id=recipient_id,
@@ -128,6 +147,9 @@ async def refresh_signals(session: AsyncSession, recipient_id: uuid.UUID, now: d
         )
         session.add(alert)
         await session.flush()
-        return [Outgoing(recipient_id, "observation_flag", {"reasons": reasons}, alert.id)]
+        if result.level != "urgent":
+            return [Outgoing(recipient_id, "observation_flag", {"reasons": reasons}, alert.id)]
+    if result.level == "urgent":
+        return []
     reasons = [r.to_json() for s in result.sources.values() if s.status == "warn" for r in s.reasons]
     return [Outgoing(recipient_id, "signal_level_up", {"level": result.level, "reasons": reasons})]
