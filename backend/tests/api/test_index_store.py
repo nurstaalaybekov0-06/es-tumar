@@ -94,11 +94,12 @@ async def history(url: str, rid: str, days: int = 30, session_id: str | None = N
 
 
 async def new_game(c: httpx.AsyncClient, h: dict[str, str], span: int) -> httpx.Response:
+    timestamp = datetime.now(UTC).isoformat()
     body = {
         "game": "sequence",
         "metrics": {"span": span, "errors": 0, "mean_inter_tap_ms": 810, "duration_ms": 60000},
-        "started_at": NOW.isoformat(),
-        "finished_at": NOW.isoformat(),
+        "started_at": timestamp,
+        "finished_at": timestamp,
     }
     return await c.post("/api/device/games", headers=h, json=body)
 
@@ -132,11 +133,12 @@ async def test_excluded_session_results_do_not_count(env) -> None:
         await c.post("/api/device/sessions", headers=h, json={"kind": "daily", "context": {"feeling": "bad"}})
     ).json()
     await sql(url, "delete from game_results where local_day = :d", d=NOW.astimezone().date())
+    timestamp = datetime.now(UTC).isoformat()
     body = {
         "game": "trail",
         "session_id": sid["session_id"],
-        "started_at": NOW.isoformat(),
-        "finished_at": NOW.isoformat(),
+        "started_at": timestamp,
+        "finished_at": timestamp,
         "metrics": {"duration_ms": 900000, "errors": 30, "mean_inter_tap_ms": 60000, "layout_id": 1},
     }
     assert (await c.post("/api/device/games", headers=h, json=body)).status_code == 201

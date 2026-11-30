@@ -6,24 +6,36 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter
+from sqlalchemy import select
 
-from app.api.deps import CurrentUser, Session, membership_for
-from app.errors import not_found
-from app.models import CareRecipient, ElderSession
+from app.api.deps import CurrentUser, Session
+from app.errors import ErrorResponse, not_found
+from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
+from app.models import CareCircleMember, CareRecipient, ClockTest, ElderSession, GameResult
 from app.schemas.sessions import SessionOut, SessionPatch
-from app.services.index.store import recompute_day, today_for
+from app.services.sessions import local_day, refresh_index
 
-router = APIRouter(tags=["sessions"])
+router = APIRouter(tags=["sessions"], route_class=BodySizeLimitRoute)
 
 
-@router.patch("/sessions/{session_id}", response_model=SessionOut)
+@router.patch(
+    "/sessions/{session_id}",
+    response_model=SessionOut,
+    max_body_size=MAX_JSON_BODY,
+    responses={413: {"model": ErrorResponse, "description": "Тело запроса больше 1 МБ"}},
+)
 async def patch_session(
     session_id: uuid.UUID, body: SessionPatch, user: CurrentUser, session: Session
 ) -> SessionOut:
-    row = await session.get(ElderSession, session_id)
-    if row is None:
+    recipient = await session.scalar(
+        select(CareRecipient)
+        .join(ElderSession, ElderSession.recipient_id == CareRecipient.id)
+        .join(CareCircleMember, CareCircleMember.recipient_id == CareRecipient.id)
+        .where(ElderSession.id == session_id, CareCircleMember.user_id == user.id)
+        .with_for_update(of=(CareRecipient, CareCircleMember), key_share=True)
+    )
+    if recipient is None or (row := await session.get(ElderSession, session_id)) is None:
         raise not_found()
-    await membership_for(session, row.recipient_id, user.id)
     if body.excluded_from_index:
         row.excluded_from_index = True
         # Автоматические причины (плохое самочувствие, острое состояние) не перезаписываем.
@@ -32,21 +44,11 @@ async def patch_session(
     else:
         row.excluded_from_index = False
         row.excluded_reason = None
+    # Сессия и её результаты могут относиться к разным местным дням.
+    days = {local_day(row.started_at, recipient.timezone)}
+    days.update(await session.scalars(select(GameResult.local_day).where(GameResult.session_id == row.id)))
+    clocks = await session.scalars(select(ClockTest.created_at).where(ClockTest.session_id == row.id))
+    days.update(local_day(created_at, recipient.timezone) for created_at in clocks)
+    await refresh_index(session, recipient, days, datetime.now(UTC))
     await session.commit()
-    # Исключение меняет историю: пересчитываем день сессии и сегодня.
-    recipient = await session.get(CareRecipient, row.recipient_id)
-    if recipient is not None:
-        for day in {today_for(recipient, row.started_at), today_for(recipient, datetime.now(UTC))}:
-            await recompute_day(session, recipient.id, day)
-        await session.commit()
-    return SessionOut(
-        id=row.id,
-        kind=row.kind,
-        started_at=row.started_at,
-        finished_at=row.finished_at,
-        assisted=row.assisted,
-        support_level=row.support_level,
-        context=row.context,
-        excluded_from_index=row.excluded_from_index,
-        excluded_reason=row.excluded_reason,
-    )
+    return SessionOut.model_validate(row, from_attributes=True)

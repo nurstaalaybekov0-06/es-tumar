@@ -51,3 +51,18 @@ def test_local_day_in_bishkek() -> None:
     # 20:30 UTC 30.11 — уже 01:30 1.12 в Бишкеке (UTC+6)
     assert local_day(datetime(2026, 11, 30, 20, 30, tzinfo=UTC), "Asia/Bishkek") == date(2026, 12, 1)
     assert local_day(datetime(2026, 11, 30, 17, 59, tzinfo=UTC), "Asia/Bishkek") == date(2026, 11, 30)
+
+
+@pytest.mark.parametrize(
+    ("instant", "day"),
+    [
+        ("2026-03-08T04:59:59Z", date(2026, 3, 7)),
+        ("2026-03-08T05:00:00Z", date(2026, 3, 8)),
+        ("2026-03-09T03:59:59Z", date(2026, 3, 8)),
+        ("2026-03-09T04:00:00Z", date(2026, 3, 9)),
+        ("2026-11-01T01:30:00-04:00", date(2026, 11, 1)),
+        ("2026-11-01T01:30:00-05:00", date(2026, 11, 1)),
+    ],
+)
+def test_local_day_across_dst(instant: str, day: date) -> None:
+    assert local_day(datetime.fromisoformat(instant), "America/New_York") == day

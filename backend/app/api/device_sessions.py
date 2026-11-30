@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentDevice, Session
 from app.api.public import get_recognizer
-from app.errors import AppError, not_found
+from app.errors import AppError, ErrorResponse, not_found
 from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import CareRecipient, ClockTest, ElderSession, GameResult
 from app.schemas.clock import ClockScoreResponse
@@ -26,44 +26,60 @@ from app.schemas.sessions import (
 )
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.scorer import score_clock
-from app.services.clock.types import ClockInput
-from app.services.index.store import recompute_day, today_for
-from app.services.sessions import decide_session, local_day
+from app.services.sessions import decide_session, local_day, refresh_index, session_block_code
 
-router = APIRouter(prefix="/device", tags=["device"], route_class=BodySizeLimitRoute)
+router = APIRouter(
+    prefix="/device",
+    tags=["device"],
+    route_class=BodySizeLimitRoute,
+    responses={413: {"model": ErrorResponse, "description": "Тело запроса больше 1 МБ"}},
+)
 
 
-async def _recipient(session: Session, device: CurrentDevice) -> CareRecipient:
-    recipient = await session.get(CareRecipient, device.recipient_id)
+async def _lock_recipient(session: Session, device: CurrentDevice) -> CareRecipient:
+    # Один порядок блокировок для записи результатов, finish и семейного PATCH.
+    recipient = await session.get(CareRecipient, device.recipient_id, with_for_update={"key_share": True})
     if recipient is None:
         raise AppError(
-            401, "DEVICE_UNAUTHORIZED", "Authentication required", headers={"WWW-Authenticate": "Bearer"}
+            401, "DEVICE_UNAUTHORIZED", "Authentication required", headers={"WWW-Authenticate": "APIKey"}
         )
     return recipient
 
 
-async def _own_session(
-    session: Session, device: CurrentDevice, session_id: uuid.UUID | None
-) -> ElderSession | None:
+async def _own_session(session: Session, recipient: CareRecipient, session_id: uuid.UUID) -> ElderSession:
     """Сессия этого подопечного или 404 (чужой id неотличим от несуществующего, ТЗ 10.7)."""
-    if session_id is None:
-        return None
     row = await session.get(ElderSession, session_id)
-    if row is None or row.recipient_id != device.recipient_id:
+    if row is None or row.recipient_id != recipient.id:
         raise not_found()
     return row
 
 
-async def _refresh_index(session: Session, recipient: CareRecipient, days: set) -> None:
-    """После каждого нового результата — снимок индекса за сегодня (и за день результата, если он раньше)."""
-    for day in {today_for(recipient, datetime.now(UTC)), *days}:
-        await recompute_day(session, recipient.id, day)
-    await session.commit()
+def _mode_conflict(code: str) -> AppError:
+    return AppError(409, code, "This session is not available in the current support mode")
 
 
-@router.post("/sessions", response_model=SessionStarted, status_code=201)
+async def _check_result_session(
+    session: Session, recipient: CareRecipient, session_id: uuid.UUID | None, *, screening: bool
+) -> None:
+    row = await _own_session(session, recipient, session_id) if session_id is not None else None
+    if row is not None and row.finished_at is not None:
+        raise AppError(409, "SESSION_FINISHED", "This session is already finished")
+    session_kind = row.kind if row is not None else "daily"
+    assisted = row is not None and session_kind == "screening" and row.assisted
+    if code := session_block_code(
+        "screening" if screening else session_kind, recipient.support_level, assisted
+    ):
+        raise _mode_conflict(code)
+
+
+def _check_device_times(recipient: CareRecipient, now: datetime, *moments: datetime | None) -> None:
+    if any(moment is not None and not recipient.created_at <= moment <= now for moment in moments):
+        raise AppError(422, "VALIDATION_ERROR", "Timestamps must be between recipient creation and now")
+
+
+@router.post("/sessions", response_model=SessionStarted, status_code=201, max_body_size=MAX_JSON_BODY)
 async def start_session(body: SessionStart, device: CurrentDevice, session: Session) -> SessionStarted:
-    recipient = await _recipient(session, device)
+    recipient = await _lock_recipient(session, device)
     now = datetime.now(UTC)
     decision = decide_session(
         kind=body.kind,
@@ -74,11 +90,10 @@ async def start_session(body: SessionStart, device: CurrentDevice, session: Sess
         today=local_day(now, recipient.timezone),
     )
     if not decision.allowed:
-        raise AppError(
-            409, decision.code or "CONFLICT", "This session is not available in the current support mode"
-        )
+        raise _mode_conflict(decision.code or "CONFLICT")
+    _check_device_times(recipient, now, body.client_ts)
     context = body.context.model_dump(exclude_none=True)
-    if decision.reason == "unwell":
+    if body.context.feeling == "bad":
         context["unwell"] = True
     if body.client_ts is not None:
         context["client_ts"] = body.client_ts.isoformat()
@@ -102,51 +117,68 @@ async def start_session(body: SessionStart, device: CurrentDevice, session: Sess
     )
 
 
-@router.post("/sessions/{session_id}/finish", status_code=204)
+@router.post("/sessions/{session_id}/finish", status_code=204, max_body_size=MAX_JSON_BODY)
 async def finish_session(
     session_id: uuid.UUID, body: SessionFinish, device: CurrentDevice, session: Session
 ) -> None:
-    row = await _own_session(session, device, session_id)
-    assert row is not None  # noqa: S101 — _own_session с id всегда возвращает строку или бросает 404
+    recipient = await _lock_recipient(session, device)
+    row = await _own_session(session, recipient, session_id)
+    if row.finished_at is not None:
+        return
     row.steps = {**row.steps, **body.steps}
-    if row.finished_at is None:
-        row.finished_at = datetime.now(UTC)
+    row.finished_at = datetime.now(UTC)
     await session.commit()
 
 
-@router.post("/games", response_model=GameResultOut, status_code=201)
+@router.post("/games", response_model=GameResultOut, status_code=201, max_body_size=MAX_JSON_BODY)
 async def save_game(body: GameResultIn, device: CurrentDevice, session: Session) -> GameResultOut:
     """Результат игры; в индекс идёт только первая попытка игры за местный день (ТЗ 8.4)."""
-    recipient = await _recipient(session, device)
-    await _own_session(session, device, body.session_id)
+    recipient = await _lock_recipient(session, device)
+    await _check_result_session(
+        session, recipient, body.session_id, screening=body.game in ("recall", "orientation")
+    )
+    now = datetime.now(UTC)
+    _check_device_times(recipient, now, body.started_at, body.finished_at, body.client_ts)
     day = local_day(body.started_at, recipient.timezone)
-    already = await session.scalar(
-        select(
-            exists().where(
-                GameResult.recipient_id == recipient.id,
-                GameResult.game == body.game,
-                GameResult.local_day == day,
-                GameResult.counts_for_index.is_(True),
-            )
+    first = await session.scalar(
+        select(GameResult).where(
+            GameResult.recipient_id == recipient.id,
+            GameResult.game == body.game,
+            GameResult.local_day == day,
+            GameResult.counts_for_index.is_(True),
         )
     )
+    # Outbox может доставить более раннюю попытку после уже сохранённой.
+    counts = first is None or body.started_at < first.started_at
+    if first is not None and counts:
+        first.counts_for_index = False
+        await session.flush()
+    metrics = body.metrics.model_dump()
+    if body.client_ts is not None:
+        metrics["client_ts"] = body.client_ts.isoformat()
     row = GameResult(
         recipient_id=recipient.id,
         session_id=body.session_id,
         game=body.game,
-        counts_for_index=not already,
-        metrics={**body.metrics, **({"client_ts": body.client_ts.isoformat()} if body.client_ts else {})},
+        counts_for_index=counts,
+        metrics=metrics,
         started_at=body.started_at,
         finished_at=body.finished_at,
         local_day=day,
     )
     session.add(row)
+    await refresh_index(session, recipient, {day}, now)
     await session.commit()
-    await _refresh_index(session, recipient, {day})
     return GameResultOut(id=row.id, counts_for_index=row.counts_for_index, local_day=day.isoformat())
 
 
-@router.post("/clock-tests", response_model=ClockScoreResponse, status_code=201, max_body_size=MAX_JSON_BODY)
+@router.post(
+    "/clock-tests",
+    response_model=ClockScoreResponse,
+    status_code=201,
+    max_body_size=MAX_JSON_BODY,
+    responses={503: {"model": ErrorResponse, "description": "Модель распознавания цифр не загружена"}},
+)
 async def save_clock_test(
     body: DeviceClockTestIn,
     device: CurrentDevice,
@@ -154,19 +186,20 @@ async def save_clock_test(
     recognizer: Annotated[DigitRecognizer | None, Depends(get_recognizer)],
 ) -> ClockScoreResponse:
     """Тест часов в ежемесячной проверке: оценка с учётом образования и сохранение (ТЗ 8.1.8, 10.6)."""
+    recipient = await _lock_recipient(session, device)
+    await _check_result_session(session, recipient, body.session_id, screening=True)
     if recognizer is None:
         raise AppError(503, "RECOGNIZER_UNAVAILABLE", "Digit recognizer is not available")
-    recipient = await _recipient(session, device)
-    await _own_session(session, device, body.session_id)
-    drawing = ClockInput.model_validate(body.model_dump(exclude={"session_id"}, by_alias=True))
     result = await run_in_threadpool(
-        score_clock, drawing, recognizer, recipient.locale, recipient.education_years, recipient.reads_writes
+        score_clock, body, recognizer, recipient.locale, recipient.education_years, recipient.reads_writes
     )
+    now = datetime.now(UTC)
     session.add(
         ClockTest(
             recipient_id=recipient.id,
             session_id=body.session_id,
-            raw=drawing.model_dump(by_alias=True, mode="json"),
+            raw=body.model_dump(exclude={"session_id"}, by_alias=True, mode="json"),
+            created_at=now,
             total=result.total,
             contour=result.contour.score,
             numbers=result.numbers.score,
@@ -178,6 +211,6 @@ async def save_clock_test(
             model_version=result.model_version,
         )
     )
+    await refresh_index(session, recipient, set(), now)
     await session.commit()
-    await _refresh_index(session, recipient, set())
     return result

@@ -786,32 +786,6 @@ export interface components {
             /** Text */
             text: string;
         };
-        /** GameResultIn */
-        GameResultIn: {
-            /**
-             * Game
-             * @enum {string}
-             */
-            game: "sequence" | "pairs" | "trail" | "recall" | "orientation";
-            /** Session Id */
-            session_id?: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /**
-             * Finished At
-             * Format: date-time
-             */
-            finished_at: string;
-            /** Metrics */
-            metrics: {
-                [key: string]: unknown;
-            };
-            /** Client Ts */
-            client_ts?: string | null;
-        };
         /** GameResultOut */
         GameResultOut: {
             /**
@@ -1036,6 +1010,38 @@ export interface components {
              */
             created_at: string;
         };
+        /** OrientationAttempt */
+        OrientationAttempt: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Client Ts */
+            client_ts?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            game: "orientation";
+            metrics: components["schemas"]["OrientationMetrics"];
+        };
+        /** OrientationMetrics */
+        OrientationMetrics: {
+            /** Score */
+            score: number;
+            /** Wrong */
+            wrong?: ("weekday" | "month" | "year" | "season" | "part_of_day")[];
+            /** Answer Ms */
+            answer_ms: number[];
+        };
         /** PairIn */
         PairIn: {
             /** Code */
@@ -1075,6 +1081,40 @@ export interface components {
             expires_at: string;
             /** Pair Url */
             pair_url: string;
+        };
+        /** PairsAttempt */
+        PairsAttempt: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Client Ts */
+            client_ts?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            game: "pairs";
+            metrics: components["schemas"]["PairsMetrics"];
+        };
+        /** PairsMetrics */
+        PairsMetrics: {
+            /** Moves */
+            moves: number;
+            /** Efficiency */
+            efficiency: number;
+            /** Perseverative Errors */
+            perseverative_errors: number;
+            /** Duration Ms */
+            duration_ms: number;
         };
         /** PhaseTiming */
         PhaseTiming: {
@@ -1207,6 +1247,36 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** RecallAttempt */
+        RecallAttempt: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Client Ts */
+            client_ts?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            game: "recall";
+            metrics: components["schemas"]["RecallMetrics"];
+        };
+        /** RecallMetrics */
+        RecallMetrics: {
+            /** Hits */
+            hits: number;
+            /** Duration Ms */
+            duration_ms: number;
         };
         /**
          * RecipientCreate
@@ -1423,6 +1493,40 @@ export interface components {
              */
             checkin_deadline?: string;
         };
+        /** SequenceAttempt */
+        SequenceAttempt: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Client Ts */
+            client_ts?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            game: "sequence";
+            metrics: components["schemas"]["SequenceMetrics"];
+        };
+        /** SequenceMetrics */
+        SequenceMetrics: {
+            /** Span */
+            span: number;
+            /** Errors */
+            errors: number;
+            /** Mean Inter Tap Ms */
+            mean_inter_tap_ms: number;
+            /** Duration Ms */
+            duration_ms: number;
+        };
         /**
          * SessionContext
          * @description Самочувствие перед сессией (ТЗ 8.22).
@@ -1540,6 +1644,40 @@ export interface components {
             score: number;
             /** Max */
             max: number;
+        };
+        /** TrailAttempt */
+        TrailAttempt: {
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Client Ts */
+            client_ts?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            game: "trail";
+            metrics: components["schemas"]["TrailMetrics"];
+        };
+        /** TrailMetrics */
+        TrailMetrics: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Errors */
+            errors: number;
+            /** Mean Inter Tap Ms */
+            mean_inter_tap_ms: number;
+            /** Layout Id */
+            layout_id: number;
         };
     };
     responses: never;
@@ -2314,6 +2452,15 @@ export interface operations {
                     "application/json": components["schemas"]["SessionStarted"];
                 };
             };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Ошибка API */
             default: {
                 headers: {
@@ -2347,6 +2494,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Ошибка API */
             default: {
                 headers: {
@@ -2367,7 +2523,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GameResultIn"];
+                "application/json": components["schemas"]["SequenceAttempt"] | components["schemas"]["PairsAttempt"] | components["schemas"]["TrailAttempt"] | components["schemas"]["RecallAttempt"] | components["schemas"]["OrientationAttempt"];
             };
         };
         responses: {
@@ -2378,6 +2534,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GameResultOut"];
+                };
+            };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Ошибка API */
@@ -2413,6 +2578,24 @@ export interface operations {
                     "application/json": components["schemas"]["ClockScoreResponse"];
                 };
             };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Модель распознавания цифр не загружена */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Ошибка API */
             default: {
                 headers: {
@@ -2446,6 +2629,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionOut"];
+                };
+            };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Ошибка API */
