@@ -13,7 +13,7 @@ from app.main import create_app
 
 
 def main() -> None:
-    app = create_app(Settings(_env_file=None))  # type: ignore[call-arg]
+    app = create_app(Settings(_env_file=None, DEV_TOOLS=False))  # type: ignore[call-arg]
     json.dump(app.openapi(), sys.stdout, ensure_ascii=False, indent=2, sort_keys=True)
     sys.stdout.write("\n")
 
