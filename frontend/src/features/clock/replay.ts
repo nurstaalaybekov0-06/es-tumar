@@ -1,7 +1,7 @@
 /** Повтор рисования (ТЗ 8.1.10): полоса времени и состояние рисунка в момент t — чистые функции. */
 import type { ClockInput, StrokeIn } from "./types";
+import { LONG_PAUSE_MS } from "./config";
 
-export const LONG_PAUSE_MS = 3000;
 export const REPLAY_SPEEDS = [1, 2, 4] as const;
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 
@@ -34,43 +34,70 @@ export function buildTimeline(input: ClockInput): Timeline {
     .map((s) => ({ span: strokeSpan(s), undone: s.undone }))
     .filter((x): x is { span: [number, number]; undone: boolean } => x.span !== null)
     .sort((a, b) => a.span[0] - b.span[0]);
-  const phaseStart = Math.min(...input.phases.map((p) => p.shown_at), spans[0]?.span[0] ?? 0);
-  const phaseEnd = Math.max(
-    ...input.phases.map((p) => p.done_at ?? p.shown_at),
-    spans[spans.length - 1]?.span[1] ?? 0,
+  const phases = input.phases ?? [];
+  const events = input.events ?? [];
+  const firstActivity = Math.min(spans[0]?.span[0] ?? Infinity, ...events.map((e) => e.t));
+  const start = phases.length > 0
+    ? Math.min(...phases.map((p) => p.shown_at))
+    : Number.isFinite(firstActivity) ? firstActivity : 0;
+  const end = Math.max(
+    start,
+    ...phases.map((p) => p.done_at ?? p.shown_at),
+    ...spans.map(({ span }) => span[1]),
+    ...events.map((e) => e.t),
   );
-  const start = Number.isFinite(phaseStart) ? phaseStart : 0;
-  const end = Number.isFinite(phaseEnd) ? Math.max(phaseEnd, start) : start;
 
   const segments: TimelineSegment[] = [];
   let cursor = start;
   for (const { span, undone } of spans) {
-    const [s, e] = span;
-    if (s > cursor) segments.push({ kind: "pause", start: cursor, end: s, long: s - cursor > LONG_PAUSE_MS });
-    segments.push({ kind: "ink", start: Math.max(s, cursor), end: Math.max(e, s), undone });
-    cursor = Math.max(cursor, e);
+    const from = Math.max(start, span[0]);
+    const to = span[1];
+    if (to < from) continue;
+    if (from > cursor) segments.push({ kind: "pause", start: cursor, end: from, long: from - cursor > LONG_PAUSE_MS });
+    // Записи из API могут пересекаться. Пауза начинается после окончания всех текущих штрихов.
+    segments.push({ kind: "ink", start: from, end: to, undone });
+    cursor = Math.max(cursor, to);
   }
   if (end > cursor) segments.push({ kind: "pause", start: cursor, end, long: end - cursor > LONG_PAUSE_MS });
   return { start, end, duration: end - start, segments };
 }
 
-export interface ReplayStroke {
-  points: Array<[number, number]>;
-  undone: boolean;
+interface ReplayStroke {
+  stroke: StrokeIn;
+  svgPoints: string;
+  /** Смещение конца каждой точки в строке SVG. */
+  pointEnds: number[];
 }
 
-/** Что нарисовано к моменту t (мс от начала теста): каждый штрих — точки с временем ≤ t. */
-export function strokesAt(input: ClockInput, t: number): ReplayStroke[] {
-  const out: ReplayStroke[] = [];
-  for (const s of input.strokes) {
-    const pts: Array<[number, number]> = [];
-    for (const p of s.points) {
-      if (p[2] > t) break;
-      pts.push([p[0], p[1]]);
-    }
-    if (pts.length > 0) out.push({ points: pts, undone: s.undone });
+/** Собираем координаты для SVG один раз на запись, включая длинные завершённые штрихи. */
+export function prepareStrokes(strokes: StrokeIn[]): ReplayStroke[] {
+  return strokes.filter((s) => s.points.length > 0).map((stroke) => {
+    let offset = 0;
+    const pointEnds: number[] = [];
+    const coords = stroke.points.map(([x, y]) => {
+      const coord = `${x},${y}`;
+      offset += coord.length;
+      pointEnds.push(offset);
+      offset += 1; // пробел перед следующей точкой
+      return coord;
+    });
+    return { stroke, svgPoints: coords.join(" "), pointEnds };
+  });
+}
+
+/** Число точек к моменту t, включая все точки с одинаковой отметкой времени. */
+export function pointCountAt({ stroke }: ReplayStroke, t: number): number {
+  const { points } = stroke;
+  if (t < points[0]![2]) return 0;
+  if (t >= points[points.length - 1]![2]) return points.length;
+  let lo = 1;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid]![2] <= t) lo = mid + 1;
+    else hi = mid;
   }
-  return out;
+  return lo;
 }
 
 /** Перемотка: доля ширины полосы → время. */

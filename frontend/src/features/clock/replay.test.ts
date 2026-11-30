@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import input from "@/test/fixtures/clock-input.json";
 
-import { advance, buildTimeline, LONG_PAUSE_MS, strokesAt, timeAtFraction } from "./replay";
+import { LONG_PAUSE_MS } from "./config";
+import { advance, buildTimeline, pointCountAt, prepareStrokes, timeAtFraction } from "./replay";
 import type { ClockInput } from "./types";
 
 const data = input as ClockInput;
@@ -57,16 +58,70 @@ describe("buildTimeline (ТЗ 8.1.10)", () => {
     expect(tl.end).toBe(data.phases[data.phases.length - 1]!.done_at);
     expect(tl.segments.filter((s) => s.kind === "ink").length).toBe(data.strokes.length);
   });
+
+  it("пустые этапы сохраняют отсчёт от первого показа и порог паузы строго больше 3 с", () => {
+    const input = tiny();
+    input.strokes = [];
+    input.events = [];
+    input.phases = [
+      { name: "contour", shown_at: 800, done_at: 1800 },
+      { name: "numbers", shown_at: 1800, done_at: 2800 },
+      { name: "hands", shown_at: 2800, done_at: 3800 },
+    ];
+    expect(buildTimeline(input)).toEqual({
+      start: 800, end: 3800, duration: 3000,
+      segments: [{ kind: "pause", start: 800, end: 3800, long: false }],
+    });
+    expect(timeAtFraction(buildTimeline(input), 0.5)).toBe(2300);
+  });
+
+  it("не теряет конец перекрывающихся штрихов, позднее действие и мгновенное касание", () => {
+    const input = tiny();
+    input.phases = [{ name: "numbers", shown_at: 1000 }];
+    input.strokes = [
+      { phase: "numbers", undone: true, points: [[0, 0, 1200, 0.5], [1, 1, 5000, 0.5]] },
+      { phase: "numbers", undone: false, points: [[2, 2, 2400, 0.5]] },
+    ];
+    input.events = [];
+    const timeline = buildTimeline(input);
+    expect(timeline.end).toBe(5000);
+    expect(timeline.segments.map(({ kind, start, end }) => [kind, start, end])).toEqual([
+      ["pause", 1000, 1200], ["ink", 1200, 5000], ["ink", 2400, 2400],
+    ]);
+    input.events = [{ type: "clear", phase: "numbers", t: 9000 }];
+    const withEvent = buildTimeline(input);
+    expect(withEvent.end).toBe(9000);
+    expect(withEvent.segments.at(-1)).toEqual({ kind: "pause", start: 5000, end: 9000, long: true });
+  });
+
+  it("поддерживает отсутствие этапов, штрихов и событий и запись без отметок этапов", () => {
+    const input = { ...tiny(), phases: [], events: [] };
+    expect(buildTimeline({ ...input, strokes: [] })).toEqual({ start: 0, end: 0, duration: 0, segments: [] });
+    expect(buildTimeline(input)).toMatchObject({ start: 200, end: 5400, duration: 5200 });
+  });
 });
 
-describe("strokesAt", () => {
-  it("рисунок к моменту t: только точки с временем ≤ t, частично нарисованный штрих обрезается", () => {
-    expect(strokesAt(tiny(), 100)).toEqual([]);
-    expect(strokesAt(tiny(), 300)).toEqual([{ points: [[0, 0]], undone: false }]);
-    const later = strokesAt(tiny(), 1550);
-    expect(later).toHaveLength(2);
-    expect(later[1]).toEqual({ points: [[5, 5]], undone: true });
-    expect(strokesAt(tiny(), 10_000).map((s) => s.points.length)).toEqual([2, 2, 2]);
+describe("точки штрихов к моменту t", () => {
+  it("показывает только точки с временем ≤ t и обрезает частично нарисованный штрих", () => {
+    const strokes = prepareStrokes(tiny().strokes);
+    expect(strokes.map((s) => pointCountAt(s, 100))).toEqual([0, 0, 0]);
+    expect(strokes.map((s) => pointCountAt(s, 300))).toEqual([1, 0, 0]);
+    expect(strokes[0]).toMatchObject({ svgPoints: "0,0 10,10", pointEnds: [3, 9], stroke: { undone: false } });
+    expect(strokes.map((s) => pointCountAt(s, 1550))).toEqual([2, 1, 0]);
+    expect(strokes[1]).toMatchObject({ svgPoints: "5,5 6,6", pointEnds: [3, 7], stroke: { undone: true } });
+    expect(strokes.map((s) => pointCountAt(s, 10_000))).toEqual([2, 2, 2]);
+  });
+
+  it("учитывает все точки с одинаковым временем и не возвращает пустые штрихи", () => {
+    const stroke = tiny().strokes[0]!;
+    const [prepared] = prepareStrokes([
+      { ...stroke, points: [] },
+      { ...stroke, points: [[1, 2, 100, 0.5], [3, 4, 100, 0.5], [5, 6, 200, 0.5]] },
+    ]);
+    expect(prepared).toBeDefined();
+    expect(pointCountAt(prepared!, 100)).toBe(2);
+    expect(pointCountAt(prepared!, 199)).toBe(2);
+    expect(pointCountAt(prepared!, 200)).toBe(3);
   });
 });
 

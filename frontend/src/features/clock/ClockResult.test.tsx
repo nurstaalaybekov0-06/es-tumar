@@ -13,12 +13,12 @@ import { ClockDrawing } from "./ClockDrawing";
 import { ClockResult } from "./ClockResult";
 import type { ClockInput } from "./types";
 
-function renderResult(result: unknown, devTools = false) {
+function renderResult(result: unknown, devTools = false, drawing: unknown = input) {
   const onAgain = vi.fn();
   const onCreateAccount = vi.fn();
   render(
     <ClockResult
-      input={input as ClockInput}
+      input={drawing as ClockInput}
       result={result as ClockScore}
       onAgain={onAgain}
       onCreateAccount={onCreateAccount}
@@ -52,6 +52,14 @@ describe("ClockResult (ТЗ 7.1)", () => {
     expect(screen.getByTestId("clock-overlay")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Повтор рисования" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: /Шкала времени/ })).toBeInTheDocument();
+  });
+
+  it("старый результат без detected и отметок этапов сохраняет рисунок, балл и повтор", () => {
+    renderResult({ ...score, detected: undefined }, false, { ...input, phases: undefined });
+    expect(screen.getByTestId("clock-total")).toHaveTextContent("8 из 10");
+    expect(screen.getByRole("img", { name: "Рисунок часов" }).querySelector("polyline")).toBeInTheDocument();
+    expect(screen.queryByTestId("clock-overlay")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повтор рисования" })).toBeEnabled();
   });
 
   it("при образовании < 5 лет уровня нет — показан текст про образование", () => {
