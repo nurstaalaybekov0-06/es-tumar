@@ -5,22 +5,65 @@ from __future__ import annotations
 import uuid
 import zoneinfo
 from datetime import datetime, time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+    with_config,
+)
 
 Locale = Literal["ru", "ky"]
 Gender = Literal["f", "m"]
 SupportLevel = Literal["independent", "supported", "supervised"]
 SignalLevel = Literal["watch", "discuss", "visit", "urgent"]
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
-LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
-BirthYear = Annotated[int, Field(ge=1900, le=2010)]
-EducationYears = Annotated[int, Field(ge=0, le=30)]
-Lat = Annotated[float, Field(ge=-90, le=90)]
-Lng = Annotated[float, Field(ge=-180, le=180)]
-Radius = Annotated[int, Field(ge=100, le=5000)]
+
+
+def _without_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("text cannot contain a null character")
+    return value
+
+
+def _valid_timezone(value: str) -> str:
+    try:
+        zoneinfo.ZoneInfo(value)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        raise ValueError("unknown timezone") from None
+    return value
+
+
+def _local_time(value: time) -> time:
+    if value.tzinfo is not None:
+        raise ValueError("checkin_deadline must be a local time without an offset")
+    return value
+
+
+DatabaseText = Annotated[str, AfterValidator(_without_nul)]
+ShortText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40), AfterValidator(_without_nul)
+]
+LongText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(_without_nul)
+]
+Address = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=300), AfterValidator(_without_nul)
+]
+BirthYear = Annotated[int, Field(strict=True, ge=1900, le=2010)]
+EducationYears = Annotated[int, Field(strict=True, ge=0, le=30)]
+Lat = Annotated[float, Field(strict=True, ge=-90, le=90)]
+Lng = Annotated[float, Field(strict=True, ge=-180, le=180)]
+Radius = Annotated[int, Field(strict=True, ge=100, le=5000)]  # Диапазон БД (ТЗ 9).
+Timezone = Annotated[DatabaseText, AfterValidator(_valid_timezone)]
+LocalTime = Annotated[time, AfterValidator(_local_time)]
+Relation = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=40), AfterValidator(_without_nul)
+]
 
 
 class RecipientCreate(BaseModel):
@@ -34,81 +77,60 @@ class RecipientCreate(BaseModel):
     locale: Locale = "ky"
     grammatical_gender: Gender | None = None
     education_years: EducationYears | None = None
-    reads_writes: bool | None = None
-    wears_glasses: bool = False
-    hearing_aid: bool = False
-    support_level: SupportLevel = "independent"
-    relation: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    reads_writes: StrictBool | None = None
+    wears_glasses: StrictBool = False
+    hearing_aid: StrictBool = False
+    support_level: SupportLevel
+    relation: Relation | None = None
     # Согласие близкого человека (или его законного представителя) обязательно (ТЗ 6.1, шаг 4; 12).
     consent: Literal[True]
 
+    @field_validator("consent", mode="before")
+    @classmethod
+    def _explicit_consent(cls, value: object) -> object:
+        if value is not True:
+            raise ValueError("consent must be true")
+        return value
 
-class RecipientPatch(BaseModel):
+
+@with_config(ConfigDict(extra="forbid"))
+class RecipientPatch(TypedDict, total=False):
     """Изменение профиля и настроек (ТЗ 10.3).
 
     Профиль, режим, показ результатов, дом, геозона, детектор падений, утренняя отметка.
     """
 
-    model_config = ConfigDict(extra="forbid")
-
-    display_name: ShortText | None = None
-    full_name: LongText | None = None
-    birth_year: BirthYear | None = None
-    locale: Locale | None = None
-    timezone: str | None = None
-    grammatical_gender: Gender | None = None
-    education_years: EducationYears | None = None
-    reads_writes: bool | None = None
-    wears_glasses: bool | None = None
-    hearing_aid: bool | None = None
-    support_level: SupportLevel | None = None
-    show_results_to_elder: bool | None = None
-    home_address: Address | None = None
-    home_lat: Lat | None = None
-    home_lng: Lng | None = None
-    safe_zone_radius_m: Radius | None = None
-    safe_zone_enabled: bool | None = None
-    fall_detection_enabled: bool | None = None
-    checkin_enabled: bool | None = None
-    checkin_deadline: time | None = None
-
-    @field_validator("timezone")
-    @classmethod
-    def _valid_timezone(cls, value: str | None) -> str | None:
-        if value is None:
-            return value
-        try:
-            zoneinfo.ZoneInfo(value)
-        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
-            raise ValueError("unknown timezone") from None
-        return value
-
-    @model_validator(mode="after")
-    def _home_point_complete(self) -> RecipientPatch:
-        given = {"home_lat", "home_lng"} & self.model_fields_set
-        if len(given) == 1:
-            raise ValueError("home_lat and home_lng must be set together")
-        return self
+    display_name: ShortText
+    full_name: LongText
+    birth_year: BirthYear | None
+    locale: Locale
+    timezone: Timezone
+    grammatical_gender: Gender | None
+    education_years: EducationYears | None
+    reads_writes: StrictBool | None
+    wears_glasses: StrictBool
+    hearing_aid: StrictBool
+    support_level: SupportLevel
+    show_results_to_elder: StrictBool
+    home_address: Address | None
+    home_lat: Lat | None
+    home_lng: Lng | None
+    safe_zone_radius_m: Radius
+    safe_zone_enabled: StrictBool
+    fall_detection_enabled: StrictBool
+    checkin_enabled: StrictBool
+    checkin_deadline: LocalTime
 
 
-# Поля, которые нельзя обнулить (NOT NULL в БД): null для них — ошибка, а не «очистить».
-NOT_NULL_FIELDS = frozenset(
-    {
-        "display_name",
-        "full_name",
-        "locale",
-        "timezone",
-        "wears_glasses",
-        "hearing_aid",
-        "support_level",
-        "show_results_to_elder",
-        "safe_zone_radius_m",
-        "safe_zone_enabled",
-        "fall_detection_enabled",
-        "checkin_enabled",
-        "checkin_deadline",
-    }
-)
+def _home_point_complete(changes: RecipientPatch) -> RecipientPatch:
+    if ("home_lat" in changes) != ("home_lng" in changes):
+        raise ValueError("home_lat and home_lng must be set together")
+    if (changes.get("home_lat") is None) != (changes.get("home_lng") is None):
+        raise ValueError("home_lat and home_lng must be cleared together")
+    return changes
+
+
+RecipientChanges = Annotated[RecipientPatch, AfterValidator(_home_point_complete)]
 
 
 class RecipientOut(BaseModel):

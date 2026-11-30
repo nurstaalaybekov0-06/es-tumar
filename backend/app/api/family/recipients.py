@@ -2,25 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import and_, func, select
+from sqlalchemy import delete, func, select
 
 from app.api.deps import CurrentUser, Member, Owner, Session
-from app.errors import AppError
+from app.errors import AppError, not_found
 from app.models import Alert, CareCircleMember, CareRecipient, IndexSnapshot
 from app.schemas.recipients import (
-    NOT_NULL_FIELDS,
+    RecipientChanges,
     RecipientCreate,
     RecipientListItem,
     RecipientOut,
-    RecipientPatch,
 )
 from app.services.storage import Storage, recipient_prefix
 
 router = APIRouter(prefix="/recipients", tags=["recipients"])
+logger = logging.getLogger(__name__)
 
 UNREAD_SEVERITIES = ("warning", "critical")  # баннер и бейдж — только warning и critical (ТЗ 6.1)
 
@@ -41,93 +42,99 @@ async def create_recipient(body: RecipientCreate, user: CurrentUser, session: Se
     session.add(
         CareCircleMember(recipient_id=recipient.id, user_id=user.id, role="owner", relation=body.relation)
     )
+    result = _out(recipient, "owner")
     await session.commit()
-    await session.refresh(recipient)
-    return _out(recipient, "owner")
+    return result
 
 
 @router.get("", response_model=list[RecipientListItem])
 async def list_recipients(user: CurrentUser, session: Session) -> list[RecipientListItem]:
     latest_index = (
         select(IndexSnapshot.value)
-        .where(IndexSnapshot.recipient_id == CareRecipient.id)
+        .where(IndexSnapshot.recipient_id == CareRecipient.id, CareRecipient.support_level != "supervised")
         .order_by(IndexSnapshot.day.desc())
         .limit(1)
         .scalar_subquery()
     )
     unread = (
-        select(func.count(Alert.id))
+        select(func.count())
         .where(
-            and_(
-                Alert.recipient_id == CareRecipient.id,
-                Alert.acknowledged_at.is_(None),
-                Alert.severity.in_(UNREAD_SEVERITIES),
-            )
+            Alert.recipient_id == CareRecipient.id,
+            Alert.acknowledged_at.is_(None),
+            Alert.severity.in_(UNREAD_SEVERITIES),
         )
         .scalar_subquery()
     )
     rows = await session.execute(
-        select(CareRecipient, CareCircleMember.role, latest_index, unread)
+        select(
+            CareRecipient.id,
+            CareRecipient.display_name,
+            CareRecipient.full_name,
+            CareRecipient.support_level,
+            CareRecipient.signal_level,
+            CareRecipient.last_seen_at,
+            latest_index.label("index_value"),
+            unread.label("unread_alerts"),
+            CareCircleMember.role,
+        )
         .join(CareCircleMember, CareCircleMember.recipient_id == CareRecipient.id)
         .where(CareCircleMember.user_id == user.id)
-        .order_by(CareRecipient.created_at)
+        .order_by(CareRecipient.created_at, CareRecipient.id)
     )
-    return [
-        RecipientListItem(
-            id=r.id,
-            display_name=r.display_name,
-            full_name=r.full_name,
-            support_level=r.support_level,  # type: ignore[arg-type]
-            signal_level=r.signal_level,  # type: ignore[arg-type]
-            last_seen_at=r.last_seen_at,
-            index_value=index_value,
-            unread_alerts=unread_count or 0,
-            role=role,  # type: ignore[arg-type]
-        )
-        for r, role, index_value, unread_count in rows
-    ]
+    return [RecipientListItem.model_validate(row) for row in rows.mappings()]
 
 
-async def _load(session: Session, rid: uuid.UUID) -> CareRecipient:
-    recipient = await session.get(CareRecipient, rid)
-    if recipient is None:  # членство уже проверено; запись могли удалить параллельно
-        raise AppError(404, "NOT_FOUND", "Not found")
-    return recipient
+async def _load_for_member(
+    session: Session, rid: uuid.UUID, user_id: uuid.UUID, *, for_update: bool = False
+) -> tuple[CareRecipient, str]:
+    query = (
+        select(CareRecipient, CareCircleMember.role)
+        .join(CareCircleMember, CareCircleMember.recipient_id == CareRecipient.id)
+        .where(CareRecipient.id == rid, CareCircleMember.user_id == user_id)
+    )
+    if for_update:
+        query = query.with_for_update(of=(CareRecipient, CareCircleMember))
+    row = (await session.execute(query)).one_or_none()
+    if row is None:
+        raise not_found()
+    return row[0], row[1]
 
 
 @router.get("/{rid}", response_model=RecipientOut)
-async def get_recipient(rid: uuid.UUID, member: Member, session: Session) -> RecipientOut:
-    return _out(await _load(session, rid), member.role)
+async def get_recipient(rid: uuid.UUID, user: CurrentUser, session: Session) -> RecipientOut:
+    recipient, role = await _load_for_member(session, rid, user.id)
+    return _out(recipient, role)
 
 
 @router.patch("/{rid}", response_model=RecipientOut)
 async def patch_recipient(
-    rid: uuid.UUID, body: RecipientPatch, member: Member, session: Session
+    rid: uuid.UUID, body: RecipientChanges, member: Member, session: Session
 ) -> RecipientOut:
-    recipient = await _load(session, rid)
-    changes = body.model_dump(exclude_unset=True)
-    for field in NOT_NULL_FIELDS & changes.keys():
-        if changes[field] is None:
-            raise AppError(422, "VALIDATION_ERROR", f"{field} cannot be null")
-    if "support_level" in changes and changes["support_level"] != recipient.support_level:
+    recipient, role = await _load_for_member(session, rid, member.user_id, for_update=True)
+    if body.get("support_level", recipient.support_level) != recipient.support_level:
         # Смена режима отмечается на графике и в сессиях (ТЗ 8.6.3); система сама режим не меняет (ТЗ 8.16.1).
         recipient.support_level_changed_at = datetime.now(UTC)
-    for field, value in changes.items():
+    for field, value in body.items():
         setattr(recipient, field, value)
+    result = _out(recipient, role)
     await session.commit()
-    await session.refresh(recipient)
-    return _out(recipient, member.role)
+    return result
 
 
 @router.delete("/{rid}", status_code=204, response_class=Response)
 async def delete_recipient(rid: uuid.UUID, owner: Owner, request: Request, session: Session) -> Response:
     """Удалить подопечного и все данные: файлы Storage и строки БД каскадом (ТЗ 10.3, 12). Только владелец."""
-    recipient = await _load(session, rid)
+    await session.rollback()  # Вернуть соединение в пул после проверки владельца, пока отвечает Storage.
     storage: Storage = request.app.state.storage
     try:
         await storage.delete_prefix(recipient_prefix(rid))
-    except Exception as exc:  # файлы не удалились — данные БД не трогаем, чтобы повторить удаление
-        raise AppError(502, "STORAGE_DELETE_FAILED", "Could not delete files, try again") from exc
-    await session.delete(recipient)
+    except Exception:  # Повторный запрос удалит оставшиеся файлы.
+        logger.warning("STORAGE_DELETE_FAILED recipient_id=%s", rid)
+        raise AppError(502, "STORAGE_DELETE_FAILED", "Could not delete files, try again") from None
+    removed = await session.scalar(
+        delete(CareRecipient).where(CareRecipient.id == rid).returning(CareRecipient.id)
+    )
+    if removed is None:
+        raise not_found()
     await session.commit()
     return Response(status_code=204)
