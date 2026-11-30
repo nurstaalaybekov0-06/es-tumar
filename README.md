@@ -25,8 +25,18 @@ cd backend
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env          # заполнить DATABASE_URL (и TEST_DATABASE_URL для интеграционных тестов)
+alembic upgrade head           # схема БД (все таблицы ТЗ 9 + RLS)
 uvicorn app.main:app --reload --port 8000 --no-access-log
 # http://localhost:8000/api/health, документация API — http://localhost:8000/docs
+```
+
+## Миграции
+
+```bash
+cd backend
+alembic upgrade head                                    # применить
+alembic revision --autogenerate -m "что изменилось"     # новая миграция из моделей app/models
+alembic check                                           # модели = схема (то же проверяет pytest)
 ```
 
 ## Проверки

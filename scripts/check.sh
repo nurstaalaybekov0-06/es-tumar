@@ -17,14 +17,6 @@ if [[ -d "$ROOT/backend" ]]; then
   "$PY" -m ruff check .
   step "backend: ruff format --check"
   "$PY" -m ruff format --check .
-  if [[ -f alembic.ini ]]; then
-    step "backend: alembic check (модели = миграции)"
-    if [[ -n "${TEST_DATABASE_URL:-}" ]] || grep -q '^TEST_DATABASE_URL=.\+' .env 2>/dev/null; then
-      "$PY" -m app.scripts.migrations_check
-    else
-      echo "пропуск: TEST_DATABASE_URL не задан"
-    fi
-  fi
   step "backend: pytest"
   "$PY" -m pytest -q
 fi
