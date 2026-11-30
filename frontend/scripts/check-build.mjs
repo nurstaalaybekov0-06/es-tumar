@@ -5,10 +5,18 @@ import { resolve } from "node:path";
 
 const dist = resolve(import.meta.dirname, "../dist");
 const errors = [];
-const need = (cond, msg) => cond || errors.push(msg);
+function need(condition, message) {
+  if (!condition) errors.push(message);
+  return condition;
+}
 
-need(existsSync(resolve(dist, "index.html")), "нет dist/index.html");
-need(existsSync(resolve(dist, "sw.js")), "нет dist/sw.js (injectManifest)");
+function readBuildFile(name) {
+  const path = resolve(dist, name);
+  return need(existsSync(path), `нет dist/${name}`) ? readFileSync(path, "utf8") : "";
+}
+
+const html = readBuildFile("index.html");
+const sw = readBuildFile("sw.js");
 const manifestPath = resolve(dist, "manifest.webmanifest");
 if (need(existsSync(manifestPath), "нет dist/manifest.webmanifest")) {
   const m = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -16,15 +24,23 @@ if (need(existsSync(manifestPath), "нет dist/manifest.webmanifest")) {
   need(m.start_url === "/", "manifest: start_url должен быть /");
   need(m.display === "standalone", "manifest: display standalone");
   need(m.orientation === "portrait", "manifest: orientation portrait");
-  for (const icon of m.icons ?? []) {
+  need(/^#[0-9a-f]{6}$/i.test(m.theme_color), "manifest: нет цвета темы");
+  const icons = m.icons ?? [];
+  for (const size of ["192x192", "512x512"]) {
+    need(icons.some(({ sizes, purpose }) => sizes === size && (purpose ?? "any") === "any"), `manifest: нет обычной иконки ${size}`);
+  }
+  need(icons.some(({ sizes, purpose }) => sizes === "512x512" && purpose === "maskable"), "manifest: нет maskable-иконки 512x512");
+  for (const icon of icons) {
     need(existsSync(resolve(dist, icon.src.replace(/^\//, ""))), `manifest: нет файла иконки ${icon.src}`);
   }
 }
-const sw = existsSync(resolve(dist, "sw.js")) ? readFileSync(resolve(dist, "sw.js"), "utf8") : "";
-need(sw.includes("index.html"), "sw.js: precache-манифест не внедрён");
-const html = existsSync(resolve(dist, "index.html")) ? readFileSync(resolve(dist, "index.html"), "utf8") : "";
-need(html.includes('rel="manifest"'), "index.html: нет ссылки на манифест");
-need(html.includes("apple-touch-icon"), "index.html: нет apple-touch-icon");
+need(sw.includes('"url":"index.html"') && !sw.includes("__WB_MANIFEST"), "sw.js: precache-манифест не внедрён");
+need(sw.includes('"url":"manifest.webmanifest"'), "sw.js: манифест не включён в precache");
+need(/"url":"assets\/noto-sans-cyrillic-ext-400-normal-[^"]+\.woff2"/.test(sw), "sw.js: Noto Sans cyrillic-ext не включён в precache");
+need(html.includes('rel="manifest" href="/manifest.webmanifest"'), "index.html: нет ссылки на манифест");
+need(html.includes('name="apple-mobile-web-app-capable" content="yes"'), "index.html: нет apple-mobile-web-app-capable");
+const appleIcon = html.match(/rel="apple-touch-icon"\s+href="\/([^"]+)"/)?.[1];
+need(appleIcon && existsSync(resolve(dist, appleIcon)), "index.html: нет файла apple-touch-icon");
 
 if (errors.length) {
   console.error("check-build: ошибки\n - " + errors.join("\n - "));

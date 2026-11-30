@@ -4,7 +4,7 @@ import { fileURLToPath, URL } from "node:url";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 
-import { webManifest } from "./src/pwa/manifest";
+import { webManifest } from "./src/pwa/manifest.ts";
 
 export default defineConfig({
   plugins: [
@@ -27,8 +27,10 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  cacheDir: ".cache/vite",
   server: { port: 5173 },
   test: {
+    fsModuleCachePath: ".cache/vitest",
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
