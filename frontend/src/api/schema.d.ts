@@ -542,10 +542,195 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Alerts */
+        get: operations["list_alerts_api_recipients__rid__alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alerts/{alert_id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Alert
+         * @description «Понятно». Повторное подтверждение не меняет время и автора первого.
+         */
+        post: operations["ack_alert_api_alerts__alert_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Index */
+        get: operations["get_index_api_recipients__rid__index_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/clock-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Clock Tests
+         * @description Список без `raw` — он нужен только на странице теста.
+         */
+        get: operations["list_clock_tests_api_recipients__rid__clock_tests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clock-tests/{test_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Clock Test */
+        get: operations["get_clock_test_api_clock_tests__test_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/games": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Games */
+        get: operations["list_games_api_recipients__rid__games_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/request-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Test
+         * @description «Попросить пройти тест»: на телефоне появится баннер проверки (ТЗ 8.5, `test_due`).
+         */
+        post: operations["request_test_api_recipients__rid__request_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview
+         * @description Всё для главного экрана кабинета одним запросом (ТЗ 6.1).
+         */
+        get: operations["overview_api_recipients__rid__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertOut */
+        AlertOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "critical";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Acknowledged At */
+            acknowledged_at: string | null;
+            /** Acknowledged By */
+            acknowledged_by: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Text */
+            text: string | null;
+        };
+        /** AlertPage */
+        AlertPage: {
+            /** Items */
+            items: components["schemas"]["AlertOut"][];
+            /** Next Before */
+            next_before: string | null;
+        };
         /** BBoxOut */
         BBoxOut: {
             /** Bbox */
@@ -567,6 +752,21 @@ export interface components {
              * @default 1
              */
             dpr: number;
+        };
+        /** CheckMarkerOut */
+        CheckMarkerOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Clock Test Id
+             * Format: uuid
+             */
+            clock_test_id: string;
+            /** Total */
+            total: number;
         };
         /**
          * ClockInput
@@ -606,6 +806,70 @@ export interface components {
             detected: components["schemas"]["Detected"];
             /** Model Version */
             model_version: string;
+        };
+        /** ClockTestDetail */
+        ClockTestDetail: {
+            /** Total */
+            total: number;
+            /**
+             * Max
+             * @default 10
+             */
+            max: number;
+            contour: components["schemas"]["SubScore"];
+            numbers: components["schemas"]["SubScore"];
+            hands: components["schemas"]["SubScore"];
+            /** Level */
+            level: ("ok" | "attention" | "concern") | null;
+            /** Level Text */
+            level_text: string;
+            /** Education Note */
+            education_note?: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            process: components["schemas"]["ProcessOut"];
+            detected: components["schemas"]["Detected"];
+            /** Model Version */
+            model_version: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Raw */
+            raw: {
+                [key: string]: unknown;
+            };
+            context: components["schemas"]["SessionContextOut"] | null;
+        };
+        /** ClockTestListItem */
+        ClockTestListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Total */
+            total: number;
+            /** Contour */
+            contour: number;
+            /** Numbers */
+            numbers: number;
+            /** Hands */
+            hands: number;
+            /** Level */
+            level: ("ok" | "attention" | "concern") | null;
+            context: components["schemas"]["SessionContextOut"] | null;
         };
         /** Detected */
         Detected: {
@@ -779,6 +1043,21 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string | null;
         };
+        /** DomainOut */
+        DomainOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "memory" | "speed" | "visuospatial" | "language";
+            /** Z */
+            z: number;
+            /**
+             * Label
+             * @enum {string}
+             */
+            label: "normal" | "slightly_below" | "notably_below";
+        };
         /** ErrorResponse */
         ErrorResponse: {
             /** Detail */
@@ -825,6 +1104,38 @@ export interface components {
             };
             /** Text */
             text: string;
+        };
+        /** GameOut */
+        GameOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Game */
+            game: string;
+            /**
+             * Local Day
+             * Format: date
+             */
+            local_day: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Counts For Index */
+            counts_for_index: boolean;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            context: components["schemas"]["SessionContextOut"] | null;
         };
         /** GameResultOut */
         GameResultOut: {
@@ -888,6 +1199,45 @@ export interface components {
             answers: {
                 [key: string]: "self" | "light_help" | "full_help" | "not_doing" | "never";
             };
+        };
+        /** IndexOut */
+        IndexOut: {
+            /** Calculated */
+            calculated: boolean;
+            /** Baseline Ready */
+            baseline_ready: boolean;
+            /** Sessions To Baseline */
+            sessions_to_baseline: number;
+            /** Value */
+            value: number | null;
+            /** Label */
+            label: ("green" | "yellow" | "orange") | null;
+            /** Trend */
+            trend: number | null;
+            /** Domains */
+            domains: components["schemas"]["DomainOut"][];
+            /** Points */
+            points: components["schemas"]["IndexPointOut"][];
+            /** Checks */
+            checks: components["schemas"]["CheckMarkerOut"][];
+            /** Support Level Changed At */
+            support_level_changed_at: string | null;
+        };
+        /** IndexPointOut */
+        IndexPointOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Value */
+            value: number | null;
+            /** Label */
+            label: ("green" | "yellow" | "orange") | null;
+            /** Baseline Ready */
+            baseline_ready: boolean;
+            /** Domains */
+            domains: components["schemas"]["DomainOut"][];
         };
         /** InviteAccepted */
         InviteAccepted: {
@@ -992,6 +1342,42 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /** LastClockOut */
+        LastClockOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Total */
+            total: number;
+            /** Level */
+            level: ("ok" | "attention" | "concern") | null;
+        };
+        /** LastQuestionnaireOut */
+        LastQuestionnaireOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Score */
+            score: number | null;
+            /** Valid */
+            valid: boolean;
+            /** Flags */
+            flags: string[];
+        };
         /** MeOut */
         MeOut: {
             /**
@@ -1028,6 +1414,35 @@ export interface components {
              */
             locale?: "ru" | "ky";
         };
+        /** MedicationEventOut */
+        MedicationEventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Scheduled For
+             * Format: date-time
+             */
+            scheduled_for: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "notified" | "confirmed" | "missed" | "skipped";
+        };
+        /** MedicationOut */
+        MedicationOut: {
+            /** Today */
+            today: components["schemas"]["MedicationEventOut"][];
+            /** Adherence 7D */
+            adherence_7d: number | null;
+            /** Adherence 30D */
+            adherence_30d: number | null;
+        };
         /** MemberOut */
         MemberOut: {
             /**
@@ -1049,6 +1464,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** ObservationsSummaryOut */
+        ObservationsSummaryOut: {
+            last_iqcode: components["schemas"]["LastQuestionnaireOut"] | null;
+            /** Next Questionnaire In Days */
+            next_questionnaire_in_days: number;
+            /** Journal Counts 30D */
+            journal_counts_30d: {
+                [key: string]: number;
+            };
         };
         /** OrientationAttempt */
         OrientationAttempt: {
@@ -1081,6 +1506,23 @@ export interface components {
             wrong?: ("weekday" | "month" | "year" | "season" | "part_of_day")[];
             /** Answer Ms */
             answer_ms: number[];
+        };
+        /** OverviewOut */
+        OverviewOut: {
+            recipient: components["schemas"]["RecipientHeaderOut"];
+            signals: components["schemas"]["SignalsOut"];
+            /** Unread Alerts */
+            unread_alerts: components["schemas"]["AlertOut"][];
+            index: components["schemas"]["IndexOut"];
+            medication: components["schemas"]["MedicationOut"];
+            last_clock_test: components["schemas"]["LastClockOut"] | null;
+            /** Next Check In Days */
+            next_check_in_days: number;
+            /** Test Requested At */
+            test_requested_at: string | null;
+            observations: components["schemas"]["ObservationsSummaryOut"];
+            /** Recent Alerts */
+            recent_alerts: components["schemas"]["AlertOut"][];
         };
         /** PairIn */
         PairIn: {
@@ -1364,6 +1806,40 @@ export interface components {
              */
             consent: true;
         };
+        /** RecipientHeaderOut */
+        RecipientHeaderOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Support Level
+             * @enum {string}
+             */
+            support_level: "independent" | "supported" | "supervised";
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Active Devices */
+            active_devices: number;
+            /** Last Location At */
+            last_location_at: string | null;
+            /** Checkin Enabled */
+            checkin_enabled: boolean;
+            /** Last Checkin At */
+            last_checkin_at: string | null;
+            /** Checked In Today */
+            checked_in_today: boolean;
+        };
         /**
          * RecipientListItem
          * @description Карточка в списке `/family` (ТЗ 6.1): имя, был(а) в приложении, индекс, непрочитанные тревоги.
@@ -1581,6 +2057,18 @@ export interface components {
             /** Hearing Aid */
             hearing_aid?: boolean | null;
         };
+        /**
+         * SessionContextOut
+         * @description Пометки контекста: с помощью, плохое самочувствие или острое состояние — не учтено в норме.
+         */
+        SessionContextOut: {
+            /** Assisted */
+            assisted: boolean;
+            /** Excluded From Index */
+            excluded_from_index: boolean;
+            /** Excluded Reason */
+            excluded_reason: ("unwell" | "acute" | "manual") | null;
+        };
         /** SessionFinish */
         SessionFinish: {
             /** Steps */
@@ -1735,6 +2223,14 @@ export interface components {
             score: number;
             /** Max */
             max: number;
+        };
+        /** TestRequestedOut */
+        TestRequestedOut: {
+            /**
+             * Test Requested At
+             * Format: date-time
+             */
+            test_requested_at: string;
         };
         /** TrailAttempt */
         TrailAttempt: {
@@ -3024,6 +3520,270 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignalsOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_alerts_api_recipients__rid__alerts_get: {
+        parameters: {
+            query?: {
+                kind?: ("sos" | "lost" | "fall" | "geofence_exit" | "geofence_return" | "missed_reminder" | "decline" | "clock_drop" | "checkin_missed" | "lost_found" | "acute_change" | "observation_flag" | "mood_flag") | null;
+                limit?: number;
+                before?: string | null;
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertPage"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ack_alert_api_alerts__alert_id__ack_post: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_index_api_recipients__rid__index_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_clock_tests_api_recipients__rid__clock_tests_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockTestListItem"][];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_clock_test_api_clock_tests__test_id__get: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockTestDetail"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_games_api_recipients__rid__games_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                game?: ("sequence" | "pairs" | "trail" | "recall" | "orientation") | null;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GameOut"][];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_test_api_recipients__rid__request_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRequestedOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    overview_api_recipients__rid__overview_get: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewOut"];
                 };
             };
             /** @description Ошибка API */
