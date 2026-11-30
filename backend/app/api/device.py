@@ -16,6 +16,7 @@ from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
 from app.security import hash_token, new_token
+from app.services.sessions import next_check_in_days
 
 MORNING_START = time(5, 0)  # утренняя отметка считается с 05:00 местного (ТЗ 8.19)
 USER_AGENT_MAX = 300
@@ -131,6 +132,7 @@ async def _recipient(session: Session, device: CurrentDevice) -> CareRecipient:
 @router.get("/me", response_model=DeviceMe)
 async def device_me(device: CurrentDevice, session: Session, response: Response) -> DeviceMe:
     r = await _recipient(session, device)
+    now = datetime.now(UTC)
     response.headers.update(NO_STORE)
     return DeviceMe(
         id=r.id,
@@ -147,9 +149,10 @@ async def device_me(device: CurrentDevice, session: Session, response: Response)
         show_results_to_elder=r.show_results_to_elder,
         checkin_enabled=r.checkin_enabled,
         checkin_deadline=r.checkin_deadline,
-        checked_in_today=_checked_in_today(r, datetime.now(UTC)),
+        checked_in_today=_checked_in_today(r, now),
         fall_detection_enabled=r.fall_detection_enabled,
         consent_given=r.device_consent_at is not None,
+        test_due=await next_check_in_days(session, r, now) == 0,
     )
 
 

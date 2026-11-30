@@ -45,6 +45,7 @@ class ElderSession(Base):
     __table_args__ = (
         CheckConstraint(in_list("kind", SESSION_KINDS), name="kind"),
         CheckConstraint(in_list("excluded_reason", EXCLUDED_REASONS), name="excluded_reason"),
+        Index("ix_sessions_recipient_kind_finished", "recipient_id", "kind", "finished_at"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -75,12 +76,16 @@ class ElderSession(Base):
 
 class ClockTest(Base):
     __tablename__ = "clock_tests"
-    __table_args__ = (CheckConstraint(in_list("level", CLOCK_LEVELS), name="level"),)
+    __table_args__ = (
+        CheckConstraint(in_list("level", CLOCK_LEVELS), name="level"),
+        Index("ix_clock_tests_recipient_created_id", "recipient_id", "created_at", "id"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     recipient_id: Mapped[uuid.UUID] = recipient_fk()
     session_id: Mapped[uuid.UUID | None] = _session_fk()
     raw: Mapped[dict] = mapped_column(JSONB, nullable=False)  # формат 8.1.3
+    thumbnail: Mapped[str | None] = mapped_column(Text)
     total: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     contour: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     numbers: Mapped[int] = mapped_column(SmallInteger, nullable=False)
@@ -128,6 +133,7 @@ class GameResult(Base):
     __table_args__ = (
         CheckConstraint(in_list("game", GAMES), name="game"),
         Index(None, "recipient_id", "game", "local_day"),
+        Index("ix_game_results_recipient_local_day", "recipient_id", "local_day"),
         Index(
             "uq_game_results_first_attempt",
             "recipient_id",

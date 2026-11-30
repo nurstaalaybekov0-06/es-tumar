@@ -869,6 +869,8 @@ export interface components {
             hands: number;
             /** Level */
             level: ("ok" | "attention" | "concern") | null;
+            /** Thumbnail */
+            thumbnail: string | null;
             context: components["schemas"]["SessionContextOut"] | null;
         };
         /** Detected */
@@ -1025,6 +1027,8 @@ export interface components {
             fall_detection_enabled: boolean;
             /** Consent Given */
             consent_given: boolean;
+            /** Test Due */
+            test_due: boolean;
         };
         /** DeviceOut */
         DeviceOut: {
@@ -1207,7 +1211,7 @@ export interface components {
             /** Baseline Ready */
             baseline_ready: boolean;
             /** Sessions To Baseline */
-            sessions_to_baseline: number;
+            sessions_to_baseline: number | null;
             /** Value */
             value: number | null;
             /** Label */
@@ -1361,6 +1365,8 @@ export interface components {
             total: number;
             /** Level */
             level: ("ok" | "attention" | "concern") | null;
+            /** Thumbnail */
+            thumbnail: string | null;
         };
         /** LastQuestionnaireOut */
         LastQuestionnaireOut: {
@@ -1520,7 +1526,7 @@ export interface components {
             medication: components["schemas"]["MedicationOut"];
             last_clock_test: components["schemas"]["LastClockOut"] | null;
             /** Next Check In Days */
-            next_check_in_days: number;
+            next_check_in_days: number | null;
             /** Test Requested At */
             test_requested_at: string | null;
             observations: components["schemas"]["ObservationsSummaryOut"];

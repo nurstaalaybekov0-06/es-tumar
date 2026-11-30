@@ -103,6 +103,7 @@ async def test_full_pairing_flow(env) -> None:
         "checked_in_today": False,
         "fall_detection_enabled": False,
         "consent_given": False,
+        "test_due": True,
     }
 
 
