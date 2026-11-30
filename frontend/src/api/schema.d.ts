@@ -912,8 +912,11 @@ export interface components {
              * @enum {string}
              */
             kind: "iqcode16";
-            /** Knows 10 Years */
-            knows_10_years?: boolean | null;
+            /**
+             * Knows 10 Years
+             * @constant
+             */
+            knows_10_years: true;
             /** Answers */
             answers: {
                 [key: string]: number | "dk";

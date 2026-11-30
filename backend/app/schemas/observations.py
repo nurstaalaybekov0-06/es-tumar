@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.models.enums import JOURNAL_KINDS
 from app.schemas.recipients import DatabaseText
@@ -29,16 +29,18 @@ class IqcodeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["iqcode16"]
-    knows_10_years: bool | None = None
-    answers: dict[IqcodeKey, IqcodeAnswer]
+    knows_10_years: Literal[True]
+    answers: Annotated[
+        dict[IqcodeKey, IqcodeAnswer],
+        Field(min_length=len(config.IQCODE_ITEMS), max_length=len(config.IQCODE_ITEMS)),
+    ]
 
-    @model_validator(mode="after")
-    def _complete(self) -> IqcodeIn:
-        if self.knows_10_years is not True:
+    @field_validator("knows_10_years", mode="before")
+    @classmethod
+    def _explicit_confirmation(cls, value: object) -> object:
+        if value is not True:
             raise ValueError("knows_10_years must be true for iqcode16")
-        if set(self.answers) != set(config.IQCODE_ITEMS):
-            raise ValueError("all 16 items are required (use 'dk' for «не знаю»)")
-        return self
+        return value
 
 
 class IadlIn(BaseModel):
@@ -47,14 +49,11 @@ class IadlIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["iadl8"]
-    knows_10_years: bool | None = None  # не требуется; поле общее для формы
-    answers: dict[IadlArea, IadlAnswer]
-
-    @model_validator(mode="after")
-    def _complete(self) -> IadlIn:
-        if set(self.answers) != set(config.IADL_AREAS):
-            raise ValueError("all 8 areas are required")
-        return self
+    knows_10_years: StrictBool | None = None  # не требуется; поле общее для формы
+    answers: Annotated[
+        dict[IadlArea, IadlAnswer],
+        Field(min_length=len(config.IADL_AREAS), max_length=len(config.IADL_AREAS)),
+    ]
 
 
 QuestionnaireIn = Annotated[IqcodeIn | IadlIn, Field(discriminator="kind")]
@@ -85,15 +84,27 @@ class QuestionnaireDetail(QuestionnaireOut):
     worse: list[str]  # IQCODE: пункты с ответом 4–5 — «Что стало хуже»
 
 
-NoteText = Annotated[DatabaseText, StringConstraints(strip_whitespace=True, max_length=500)]
-
-
 class JournalIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: JournalKind
     occurred_at: AwareDatetime | None = None  # по умолчанию — сейчас
-    note: NoteText | None = None
+    note: Annotated[DatabaseText, Field(max_length=500)] | None = None
+
+    @field_validator("occurred_at", mode="before")
+    @classmethod
+    def _iso_datetime(cls, value: object) -> str | datetime | None:
+        # AwareDatetime also parses strings containing Unix timestamps. Require the YYYY- prefix.
+        if isinstance(value, str) and value[4:5] == "-":
+            return value
+        if value is None or isinstance(value, datetime):
+            return value
+        raise ValueError("occurred_at must be an ISO 8601 date-time")
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _trim_note(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class JournalEntryOut(BaseModel):

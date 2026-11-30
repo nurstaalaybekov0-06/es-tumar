@@ -48,6 +48,7 @@ def test_worse_items_are_answers_4_and_5() -> None:
     ("values", "flag"),
     [
         ([3] * 16, False),
+        ([3] * 9 + [4] * 4 + ["dk"] * 3, False),  # 43/13 ≈ 3.3077
         ([3] * 11 + [4] * 5, True),  # 3.3125 ≥ 3.31
         ([3] * 12 + [4] * 4, False),  # 3.25
     ],
@@ -67,11 +68,25 @@ def test_rise_of_025_against_previous_answers() -> None:
 
 
 def test_rise_with_dont_know_uses_exact_means() -> None:
-    # 13 отвеченных: средние k/13 не представимы точно — рост 0.25 всё равно засчитывается.
-    before = score_iqcode(answers(["dk"] * 3 + [3] * 13))
-    after = score_iqcode(answers(["dk"] * 3 + [3] * 10 + [4] + [5] + [4]))
+    # Разность двух дробных средних, 44/13 и 40/13, больше порога роста.
+    before = score_iqcode(answers(["dk"] * 3 + [3] * 12 + [4]))
+    after = score_iqcode(answers(["dk"] * 3 + [3] * 8 + [4] * 5))
     assert after.score - before.score == pytest.approx(4 / 13)
     assert "iqcode_rise" in iqcode_flags(after, previous=before)
+
+
+def test_rise_boundary_with_different_numbers_of_answers() -> None:
+    before = score_iqcode(answers(["dk"] * 2 + [2] * 7 + [3] * 7))  # 35/14
+    after = score_iqcode(answers([2] * 4 + [3] * 12))  # 44/16, рост ровно 0.25
+    assert iqcode_flags(after, previous=before) == ["iqcode_rise"]
+
+    below = score_iqcode(answers(["dk"] + [2] * 7 + [3] * 8))  # 38/15
+    before = score_iqcode(answers(["dk"] * 2 + [2] * 10 + [3] * 4))  # 32/14, рост 52/210
+    assert iqcode_flags(below, previous=before) == []
+
+    above = score_iqcode(answers(["dk"] + [2] * 8 + [3] * 7))  # 37/15
+    before = score_iqcode(answers(["dk"] * 2 + [2] * 11 + [3] * 3))  # 31/14, рост 53/210
+    assert iqcode_flags(above, previous=before) == ["iqcode_rise"]
 
 
 def test_no_rise_from_invalid_previous_or_on_decrease() -> None:
