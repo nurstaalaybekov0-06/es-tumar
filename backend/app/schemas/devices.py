@@ -1,0 +1,81 @@
+"""Привязка телефона пожилого и устройства (ТЗ 4.3, 10.3, 10.6)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, time
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+PairingCodeStr = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{6}$")]
+
+
+class PairingCodeOut(BaseModel):
+    code: str
+    expires_at: datetime
+    pair_url: str
+
+
+class PairIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: PairingCodeStr
+    label: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
+
+
+class PairedRecipient(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    locale: Literal["ru", "ky"]
+
+
+class PairOut(BaseModel):
+    device_token: str
+    recipient: PairedRecipient
+
+
+class DeviceOut(BaseModel):
+    id: uuid.UUID
+    label: str | None
+    created_at: datetime
+    last_seen_at: datetime | None
+
+
+class DeviceMe(BaseModel):
+    """`GET /device/me` — поля фазы 2; родные, напоминания и сообщения добавятся в своих задачах (ТЗ 10.6)."""
+
+    id: uuid.UUID
+    display_name: str
+    locale: Literal["ru", "ky"]
+    grammatical_gender: Literal["f", "m"] | None
+    timezone: str
+    home_address: str | None
+    home_lat: float | None
+    home_lng: float | None
+    support_level: Literal["independent", "supported", "supervised"]
+    wears_glasses: bool
+    hearing_aid: bool
+    show_results_to_elder: bool
+    checkin_enabled: bool
+    checkin_deadline: time
+    checked_in_today: bool
+    fall_detection_enabled: bool
+    consent_given: bool
+
+
+Lat = Annotated[float, Field(ge=-90, le=90)]
+Lng = Annotated[float, Field(ge=-180, le=180)]
+
+
+class HeartbeatIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lat: Lat | None = None
+    lng: Lng | None = None
+    accuracy: Annotated[float, Field(ge=0, le=100_000)] | None = None
+    client_ts: datetime | None = None
+
+
+class HeartbeatOut(BaseModel):
+    geofence_state: Literal["unknown", "inside", "outside"]
