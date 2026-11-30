@@ -5,18 +5,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from sqlalchemy import insert, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.public import get_recognizer
+from app.config import database_connect_args
 from app.main import create_app
+from app.models import ClockTest, ElderSession, GameResult, IndexSnapshot
 from app.ratelimit import limiter
 from app.services.clock.recognizer import LabelHintRecognizer
+from app.services.index.store import run_rules
 from tests.api.conftest import client_for
 from tests.api.test_recipients import FakeStorage, sql
 from tests.api.test_sessions import device_for
@@ -25,6 +32,8 @@ from tests.conftest import make_settings
 
 OWNER = uuid.uuid4()
 NOW = datetime.now(UTC)
+RULE_DAY = date(2025, 5, 1)
+RULE_TIME = datetime.combine(RULE_DAY, time(20), tzinfo=ZoneInfo("Asia/Bishkek"))
 
 
 @pytest.fixture
@@ -164,14 +173,9 @@ async def test_baseline_reset_owner_only(env) -> None:
 
 
 async def test_run_rules_creates_one_decline_alert_and_respects_spam(env) -> None:
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-
-    from app.config import database_connect_args
-    from app.services.index.store import run_rules
-
     c, url = env
     rid, _ = await device_for(c, OWNER)
-    today = NOW.date()
+    today = RULE_DAY
     for i in range(42):  # снижение: 55 дней нормы уже позади, последние 6 недель — с 100 до ~78
         await sql(
             url,
@@ -195,3 +199,176 @@ async def test_run_rules_creates_one_decline_alert_and_respects_spam(env) -> Non
     assert await sql(
         url, "select count(*) from alerts where recipient_id = :r and kind = 'decline'", r=rid
     ) == [(1,)]
+
+
+@pytest.fixture
+async def rule_sessions(env) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    _, url = env
+    engine = create_async_engine(url, connect_args=database_connect_args(url))
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+async def low_snapshots(session: AsyncSession, rid: uuid.UUID, *, following_days: int = 0) -> None:
+    await session.execute(
+        insert(IndexSnapshot),
+        [
+            {
+                "recipient_id": rid,
+                "day": RULE_DAY + timedelta(days=i),
+                "value": 85,
+                "domains": {},
+                "metrics_used": {},
+                "baseline_ready": True,
+            }
+            for i in range(-20, following_days + 1)
+        ],
+    )
+
+
+def clock_result(
+    rid: uuid.UUID, total: int, moment: datetime, *, session_id: uuid.UUID | None = None
+) -> ClockTest:
+    return ClockTest(
+        id=uuid.uuid4(),
+        recipient_id=rid,
+        session_id=session_id,
+        raw={},
+        total=total,
+        contour=2,
+        numbers=4,
+        hands=max(total - 6, 0),
+        findings=[],
+        process={},
+        detected={},
+        model_version="test",
+        created_at=moment,
+    )
+
+
+def orientation_result(
+    rid: uuid.UUID, score: int, moment: datetime, *, session_id: uuid.UUID | None = None
+) -> GameResult:
+    return GameResult(
+        id=uuid.uuid4(),
+        recipient_id=rid,
+        session_id=session_id,
+        game="orientation",
+        counts_for_index=True,
+        metrics={"score": score},
+        started_at=moment,
+        finished_at=moment,
+        local_day=moment.date(),
+    )
+
+
+async def test_run_rules_parallel_per_recipient_and_kind(env, rule_sessions) -> None:
+    c, url = env
+    rid = uuid.UUID((await device_for(c, OWNER, education_years=5))[0])
+    other = uuid.UUID((await device_for(c, OWNER))[0])
+    async with rule_sessions.begin() as s:
+        await low_snapshots(s, rid, following_days=14)
+        await low_snapshots(s, other)
+        s.add(clock_result(rid, 6, RULE_TIME))
+
+    attempting = asyncio.Event()
+
+    async def parallel_run() -> list[str]:
+        async with rule_sessions.begin() as s:
+            attempting.set()
+            return [alert.kind for alert in await run_rules(s, rid, RULE_DAY)]
+
+    async with asyncio.TaskGroup() as tasks:
+        async with rule_sessions.begin() as s:
+            assert {a.kind for a in await run_rules(s, rid, RULE_DAY)} == {"decline", "clock_drop"}
+            second = tasks.create_task(parallel_run())
+            await attempting.wait()
+            done, _ = await asyncio.wait({second}, timeout=0.2)
+            assert not done  # запуск ждёт завершения первой транзакции
+    assert second.result() == []
+
+    async with rule_sessions.begin() as s:
+        s.add(clock_result(rid, 6, RULE_TIME + timedelta(days=13)))
+        assert await run_rules(s, rid, RULE_DAY + timedelta(days=13)) == []
+        assert {a.kind for a in await run_rules(s, rid, RULE_DAY + timedelta(days=14))} == {
+            "decline",
+            "clock_drop",
+        }
+        assert [a.kind for a in await run_rules(s, other, RULE_DAY)] == ["decline"]
+    assert await sql(url, "select count(*) from alerts where recipient_id = :r", r=rid) == [(4,)]
+
+
+async def test_run_rules_monthly_alerts_require_a_new_result(env, rule_sessions) -> None:
+    c, _ = env
+    rid = uuid.UUID((await device_for(c, OWNER, education_years=5))[0])
+    clock = clock_result(rid, 6, RULE_TIME)
+    orientation = orientation_result(rid, 3, RULE_TIME)
+    async with rule_sessions.begin() as s:
+        s.add_all(
+            [
+                clock,
+                orientation_result(rid, 5, RULE_TIME - timedelta(days=60)),
+                orientation_result(rid, 5, RULE_TIME - timedelta(days=30)),
+                orientation,
+            ]
+        )
+        hits = await run_rules(s, rid, RULE_DAY)
+        assert {a.payload["rule"]: a.payload["result_id"] for a in hits} == {
+            "R3": str(clock.id),
+            "R5": str(orientation.id),
+        }
+    async with rule_sessions.begin() as s:
+        assert await run_rules(s, rid, RULE_DAY + timedelta(days=14)) == []
+        moment = RULE_TIME + timedelta(days=30)
+        s.add_all([clock_result(rid, 6, moment), orientation_result(rid, 3, moment)])
+        assert {a.payload["rule"] for a in await run_rules(s, rid, moment.date())} == {"R3", "R5"}
+
+
+@pytest.mark.parametrize("exclude", [True, False], ids=["excluded", "baseline-reset"])
+async def test_run_rules_ignores_ineligible_checks_and_stale_snapshots(
+    env, rule_sessions, exclude: bool
+) -> None:
+    c, _ = env
+    rid = uuid.UUID((await device_for(c, OWNER, education_years=10))[0])
+    moment = RULE_TIME - (timedelta(days=20) if exclude else timedelta(hours=2))
+    async with rule_sessions.begin() as s:
+        sid = uuid.uuid4()
+        s.add(
+            ElderSession(
+                id=sid,
+                recipient_id=rid,
+                kind="screening",
+                started_at=moment,
+                support_level="independent",
+            )
+        )
+        await s.flush()
+        s.add_all(
+            [
+                clock_result(rid, 6, moment, session_id=sid),
+                orientation_result(rid, 5, RULE_TIME - timedelta(days=60)),
+                orientation_result(rid, 5, RULE_TIME - timedelta(days=30)),
+                orientation_result(rid, 3, moment + timedelta(hours=1), session_id=sid),
+            ]
+        )
+        await low_snapshots(s, rid)
+
+    async with rule_sessions() as s:
+        assert {a.payload["rule"] for a in await run_rules(s, rid, RULE_DAY)} == {"R3", "R5"}
+        await s.rollback()
+
+    async with rule_sessions.begin() as s:
+        if exclude:
+            # Прежний снимок в начале интервала мог понизить последующие снимки на несколько недель.
+            await s.execute(
+                text("update sessions set excluded_from_index = true where id = :id"), {"id": sid}
+            )
+        else:
+            # Результаты и снимок того же местного дня тоже относятся к прежней норме.
+            await s.execute(
+                text("update care_recipients set baseline_reset_at = :t where id = :id"),
+                {"t": RULE_TIME, "id": rid},
+            )
+        assert await run_rules(s, rid, RULE_DAY) == []
