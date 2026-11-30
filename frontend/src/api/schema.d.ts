@@ -404,6 +404,28 @@ export interface paths {
         patch: operations["patch_session_api_sessions__session_id__patch"];
         trace?: never;
     };
+    "/api/recipients/{rid}/baseline/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Baseline Reset
+         * @description Пересобрать норму (например, после болезни): в неё идут только результаты после сброса.
+         *
+         *     Только владелец круга.
+         */
+        post: operations["baseline_reset_api_recipients__rid__baseline_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2171,6 +2193,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionOut"];
                 };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    baseline_reset_api_recipients__rid__baseline_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Ошибка API */
             default: {

@@ -27,6 +27,7 @@ from app.schemas.sessions import (
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.scorer import score_clock
 from app.services.clock.types import ClockInput
+from app.services.index.store import recompute_day, today_for
 from app.services.sessions import decide_session, local_day
 
 router = APIRouter(prefix="/device", tags=["device"], route_class=BodySizeLimitRoute)
@@ -51,6 +52,13 @@ async def _own_session(
     if row is None or row.recipient_id != device.recipient_id:
         raise not_found()
     return row
+
+
+async def _refresh_index(session: Session, recipient: CareRecipient, days: set) -> None:
+    """После каждого нового результата — снимок индекса за сегодня (и за день результата, если он раньше)."""
+    for day in {today_for(recipient, datetime.now(UTC)), *days}:
+        await recompute_day(session, recipient.id, day)
+    await session.commit()
 
 
 @router.post("/sessions", response_model=SessionStarted, status_code=201)
@@ -134,6 +142,7 @@ async def save_game(body: GameResultIn, device: CurrentDevice, session: Session)
     )
     session.add(row)
     await session.commit()
+    await _refresh_index(session, recipient, {day})
     return GameResultOut(id=row.id, counts_for_index=row.counts_for_index, local_day=day.isoformat())
 
 
@@ -170,4 +179,5 @@ async def save_clock_test(
         )
     )
     await session.commit()
+    await _refresh_index(session, recipient, set())
     return result

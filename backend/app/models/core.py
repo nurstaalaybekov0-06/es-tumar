@@ -102,6 +102,8 @@ class CareRecipient(Base):
     last_checkin_at: Mapped[datetime | None] = tstz()
     checkin_alerted_on: Mapped[date | None] = mapped_column(Date)
     acute_window_until: Mapped[date | None] = mapped_column(Date)  # окно острого состояния (8.24.4)
+    # Пересборка личной нормы (ТЗ 8.6.3): данные до этого момента в норму не идут (QUESTION-8).
+    baseline_reset_at: Mapped[datetime | None] = tstz()
     signal_level: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'watch'"), default="watch"
     )

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter
 
 from app.api.deps import CurrentUser, Session, membership_for
 from app.errors import not_found
-from app.models import ElderSession
+from app.models import CareRecipient, ElderSession
 from app.schemas.sessions import SessionOut, SessionPatch
+from app.services.index.store import recompute_day, today_for
 
 router = APIRouter(tags=["sessions"])
 
@@ -31,6 +33,12 @@ async def patch_session(
         row.excluded_from_index = False
         row.excluded_reason = None
     await session.commit()
+    # Исключение меняет историю: пересчитываем день сессии и сегодня.
+    recipient = await session.get(CareRecipient, row.recipient_id)
+    if recipient is not None:
+        for day in {today_for(recipient, row.started_at), today_for(recipient, datetime.now(UTC))}:
+            await recompute_day(session, recipient.id, day)
+        await session.commit()
     return SessionOut(
         id=row.id,
         kind=row.kind,
