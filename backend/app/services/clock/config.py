@@ -42,6 +42,9 @@ GLYPH_PAD_R = 0.02
 GLYPH_MAX_SIZE_R = 0.6  # глиф крупнее — не цифра (`unrecognized`)
 SPLIT_MIN_ASPECT = 1.3  # w/h > 1.3 — пробуем разрезать слитное двузначное число
 SPLIT_MIN_CONF = 0.6
+SPLIT_RESAMPLE_R = 0.005  # шаг семплирования для вертикальной проекции
+SPLIT_PROJECTION_BINS = 24
+SPLIT_EDGE_FRACTION = 0.1  # не искать минимум у самого края глифа
 CONTEXT_MAX_CONF = 0.6  # ниже — контекстное декодирование по положению
 CONTEXT_MIN_PROB = 0.2
 UNREADABLE_CONF = 0.5
@@ -60,6 +63,7 @@ CROWDED_GAP_DEG = 100.0
 GROSS_MISPLACED_COUNT = 3
 GROSS_OUTSIDE_COUNT = 3
 NUMBERS_MIN_VALID = 4  # меньше — балл цифр 0
+NUMBERS_SCORE4_MAX_MINOR = 1
 
 # --- Шаг C. Стрелки -------------------------------------------------------------------------------
 HAND_MIN_LEN_R = 0.05
