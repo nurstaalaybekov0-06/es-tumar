@@ -1,14 +1,18 @@
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+
+import { PublicLayout } from "@/public/PublicLayout";
+import { ButtonLink } from "@/ui/Button";
 
 export function NotFound() {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation();
   return (
-    <main className="mx-auto max-w-xl p-6">
-      <h1 className="text-3xl font-bold">{t("notFound")}</h1>
-      <Link className="mt-6 inline-block text-lg underline" to="/">
-        {t("toMain")}
-      </Link>
-    </main>
+    <PublicLayout>
+      <section className="py-10">
+        <h1 className="font-display text-3xl font-semibold">{t("common.notFound")}</h1>
+        <ButtonLink to="/" className="mt-8">
+          {t("common.toMain")}
+        </ButtonLink>
+      </section>
+    </PublicLayout>
   );
 }

@@ -74,6 +74,7 @@ describe("лендинг (ТЗ 7.1)", () => {
       screen.getByRole("link", { name: "Бесплатно пройти тест часов" }),
       screen.getByRole("link", { name: "Я родственник — войти" }),
       screen.getByRole("link", { name: "Это телефон пожилого человека — подключить" }),
+      screen.getByRole("button", { name: "Что увидел разбор" }),
       screen.getByRole("link", { name: "Приватность" }),
     ]) {
       await user.tab();

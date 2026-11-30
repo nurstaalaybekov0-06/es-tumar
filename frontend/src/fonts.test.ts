@@ -13,18 +13,19 @@ function codepointInRanges(cp: number, css: string): boolean {
   });
 }
 
-describe("шрифт Noto Sans", () => {
+// Оба семейства (Noto Sans — интерфейс, Literata — заголовки) подключаются целиком, со всеми сабсетами.
+describe.each(["noto-sans", "literata"])("шрифт %s", (family) => {
   const imports = readFileSync(resolve(root, "src/fonts.ts"), "utf8");
-  const weights = [...imports.matchAll(/@fontsource\/noto-sans\/(\d{3})\.css/g)].map((m) => m[1]);
+  const weights = [...imports.matchAll(new RegExp(`@fontsource/${family}/(\\d{3})\\.css`, "g"))].map((m) => m[1]);
 
   it("подключены начертания целиком, со всеми сабсетами (а не один сабсет)", () => {
     expect(weights.length).toBeGreaterThan(0);
-    expect(imports).not.toMatch(/noto-sans\/(latin|cyrillic)/);
+    expect(imports).not.toMatch(new RegExp(`${family}/(latin|cyrillic)`));
   });
 
   it.each(["ң", "ө", "ү", "Ң", "Ө", "Ү"])("буква «%s» покрыта сабсетом cyrillic-ext", (letter) => {
     for (const w of weights) {
-      const css = readFileSync(resolve(root, `node_modules/@fontsource/noto-sans/${w}.css`), "utf8");
+      const css = readFileSync(resolve(root, `node_modules/@fontsource/${family}/${w}.css`), "utf8");
       const extBlock = [...css.matchAll(/@font-face\s*\{[^}]*\}/g)]
         .map((m) => m[0])
         .find((block) => /src:[^;]*cyrillic-ext/.test(block));

@@ -1,26 +1,125 @@
 @import "tailwindcss";
 
-/* Цвета и шрифты из ТЗ 5.1: текст #111 на #FFF (контраст ≥ 7:1), основное действие #1B5E20,
-   опасное #B71C1C (только SOS и тревоги). */
+/*
+ * Дизайн-токены «Эс», направление A «Тундук» (docs/design.md). Единственное место с цветами и размерами:
+ * в компонентах — только классы-токены Tailwind, без «сырых» #hex и px.
+ * Ограничения ТЗ 5.1: текст #111 на #FFF (контраст ≥ 7:1), основное действие #1B5E20, опасное #B71C1C — только SOS.
+ */
 @theme {
+  /* Шрифты: Noto Sans — интерфейс и всё у пожилого; Literata — только крупные заголовки публичных страниц и кабинета. */
   --font-sans: "Noto Sans", system-ui, sans-serif;
+  --font-display: "Literata", "Noto Serif", Georgia, serif;
+
+  /* Цвета */
   --color-ink: #111111;
+  --color-ink-muted: #4a4f4b;
   --color-paper: #ffffff;
+  --color-sage: #f2f5f0;
+  --color-line: #d3dbd1;
   --color-primary: #1b5e20;
-  --color-primary-ink: #ffffff;
+  --color-primary-hover: #154a19;
+  --color-primary-soft: #e4efe4;
+  --color-on-primary: #ffffff;
+  --color-lake: #1d4f86;
+  --color-lake-soft: #e3ecf6;
+  --color-apricot: #f0b24a;
+  --color-apricot-soft: #fdf1da;
   --color-danger: #b71c1c;
-  --color-danger-ink: #ffffff;
-  --color-muted: #4a4a4a;
+  --color-danger-hover: #961616;
+  --color-danger-soft: #fbe4e4;
+  --color-on-danger: #ffffff;
+  /* Уровни когнитивных показателей — без красного (ТЗ 6): зелёный / жёлтый / оранжевый */
+  --color-level-ok-bg: #e4efe4;
+  --color-level-ok-fg: #1b5e20;
+  --color-level-mild-bg: #fbe8a6;
+  --color-level-mild-fg: #5c4700;
+  --color-level-notable-bg: #fbd3b0;
+  --color-level-notable-fg: #7a3300;
+
+  /* Шкала текста (основа 18 px, не меньше 16 px) */
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.125rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.3125rem;
+  --text-lg--line-height: 1.45;
+  --text-xl: 1.625rem;
+  --text-xl--line-height: 1.3;
+  --text-2xl: 2rem;
+  --text-2xl--line-height: 1.2;
+  --text-3xl: 2.625rem;
+  --text-3xl--line-height: 1.12;
+  --text-display: 3.5rem;
+  --text-display--line-height: 1.05;
+
+  /* Шкала интерфейса пожилого (ТЗ 5.1) */
+  --text-elder: 1.375rem;
+  --text-elder--line-height: 1.45;
+  --text-elder-lg: 1.625rem;
+  --text-elder-lg--line-height: 1.35;
+  --text-elder-h: 2rem;
+  --text-elder-h--line-height: 1.2;
+  --text-elder-xl: 2.5rem;
+  --text-elder-xl--line-height: 1.15;
+  --text-elder-time: 4rem;
+  --text-elder-time--line-height: 1;
+
+  /* Радиусы — по иерархии */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.875rem;
+  --radius-lg: 1.5rem;
+
+  /* Тени — почти нет */
+  --shadow-raise: 0 1px 2px rgb(17 17 17 / 0.06);
+  --shadow-overlay: 0 12px 32px rgb(17 17 17 / 0.14);
+
+  /* Высоты элементов управления */
+  --spacing-control: 3rem; /* 48 px — кнопки и поля кабинета */
+  --spacing-control-lg: 4.5rem; /* 72 px — главные кнопки и кнопки пожилого */
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --animate-spin-slow: spin 1.4s linear infinite;
 }
 
-html {
-  font-family: var(--font-sans);
-  color: var(--color-ink);
-  background: var(--color-paper);
-  -webkit-text-size-adjust: 100%;
-}
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 100%;
+    color: var(--color-ink);
+    background: var(--color-sage);
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
 
-:focus-visible {
-  outline: 3px solid #0b57d0;
-  outline-offset: 2px;
+  body {
+    min-height: 100dvh;
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Фокус виден на любом фоне: кольцо цвета «көл» с отступом */
+  :focus-visible {
+    outline: 3px solid var(--color-lake);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }

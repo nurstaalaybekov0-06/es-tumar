@@ -1,75 +1,58 @@
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 
-import { LanguageSwitch } from "@/app/LanguageSwitch";
+import { ButtonLink } from "@/ui/Button";
 
+import { HeroClock } from "./HeroClock";
+import { PublicLayout } from "./PublicLayout";
+
+// Цвет точки кодирует режим, а не украшает: «заметить» — зелёный, «поддержать» — синий, «занятия» — абрикос.
 const MODES = [
-  { key: "notice", icon: "🔍" },
-  { key: "support", icon: "🤝" },
-  { key: "activities", icon: "🧩" },
+  { key: "notice", dot: "bg-primary" },
+  { key: "support", dot: "bg-lake" },
+  { key: "activities", dot: "bg-apricot" },
 ] as const;
 
-/** Лендинг `/` (ТЗ 7.1): логотип, одна фраза, три режима, три кнопки, дисклеймер и «Приватность». */
+/** Лендинг `/` (ТЗ 7.1, docs/design.md): одна фраза, главное действие — тест часов, рисунок с разбором, три режима. */
 export function Landing() {
   const { t } = useTranslation();
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <img src="/icons/logo.svg" alt="" width={56} height={56} className="size-14 rounded-2xl" />
-          <span className="text-4xl font-bold">{t("common.appName")}</span>
+    <PublicLayout wide homeLink={false}>
+      <section className="grid items-center gap-10 pt-4 pb-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16 lg:pt-12 lg:pb-16">
+        <div>
+          <h1 className="max-w-[18ch] font-display text-2xl font-semibold tracking-tight sm:text-3xl lg:text-display">
+            {t("landing.tagline")}
+          </h1>
+          <nav aria-label={t("common.appName")} className="mt-8 flex max-w-lg flex-col gap-3">
+            <ButtonLink to="/test" size="lg" block className="sm:text-xl">
+              {t("landing.cta.test")}
+            </ButtonLink>
+            <ButtonLink to="/auth/login" variant="secondary" size="lg" block>
+              {t("landing.cta.family")}
+            </ButtonLink>
+            <ButtonLink to="/app/pair" variant="neutral" size="lg" block>
+              {t("landing.cta.elder")}
+            </ButtonLink>
+          </nav>
         </div>
-        <LanguageSwitch />
-      </header>
+        <HeroClock />
+      </section>
 
-      <main className="mt-8 flex-1">
-        <h1 className="text-3xl leading-tight font-bold sm:text-4xl">{t("landing.tagline")}</h1>
-
-        <section aria-labelledby="modes-title" className="mt-8">
-          <h2 id="modes-title" className="sr-only">
-            {t("landing.modesTitle")}
-          </h2>
-          <ul className="grid gap-4 sm:grid-cols-3">
-            {MODES.map(({ key, icon }) => (
-              <li key={key} className="rounded-2xl border-2 border-ink/15 p-4">
-                <span aria-hidden="true" className="text-4xl">
-                  {icon}
-                </span>
-                <h3 className="mt-2 text-xl font-bold">{t(`landing.modes.${key}.title`)}</h3>
-                <p className="mt-1 text-base">{t(`landing.modes.${key}.text`)}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <nav aria-label={t("common.appName")} className="mt-8 flex flex-col gap-4">
-          <Link
-            to="/test"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl bg-primary px-6 py-3 text-center text-xl font-bold text-primary-ink"
-          >
-            {t("landing.cta.test")}
-          </Link>
-          <Link
-            to="/auth/login"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-primary px-6 py-3 text-center text-xl font-bold text-primary"
-          >
-            {t("landing.cta.family")}
-          </Link>
-          <Link
-            to="/app/pair"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-ink px-6 py-3 text-center text-xl font-bold text-ink"
-          >
-            {t("landing.cta.elder")}
-          </Link>
-        </nav>
-      </main>
-
-      <footer className="mt-10 border-t border-ink/15 pt-4 text-base">
-        <p>{t("common.disclaimer")}</p>
-        <Link to="/privacy" className="mt-2 inline-flex min-h-12 items-center font-semibold underline">
-          {t("landing.privacy")}
-        </Link>
-      </footer>
-    </div>
+      <section aria-labelledby="modes-title" className="border-t border-line pt-10">
+        <h2 id="modes-title" className="font-display text-2xl font-semibold">
+          {t("landing.modesTitle")}
+        </h2>
+        <ul className="mt-6 grid gap-8 md:grid-cols-3">
+          {MODES.map(({ key, dot }) => (
+            <li key={key} className="flex gap-4">
+              <span aria-hidden="true" className={`mt-2 size-3 shrink-0 rounded-full ${dot}`} />
+              <div>
+                <h3 className="text-xl font-semibold">{t(`landing.modes.${key}.title`)}</h3>
+                <p className="mt-2 max-w-prose text-ink-muted">{t(`landing.modes.${key}.text`)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </PublicLayout>
   );
 }

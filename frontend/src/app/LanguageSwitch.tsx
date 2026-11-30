@@ -1,13 +1,18 @@
 import { useTranslation } from "react-i18next";
 
 import { LANGUAGES, isLanguage, setLanguage } from "@/i18n";
+import { cn } from "@/ui/cn";
 
-/** Переключатель «Кыргызча / Русский». Текущий язык отмечен `aria-pressed`. */
-export function LanguageSwitch() {
+/** Переключатель «Кыргызча / Русский» — сегментированный, текущий язык отмечен `aria-pressed`. */
+export function LanguageSwitch({ className = "" }: { className?: string }) {
   const { t, i18n } = useTranslation();
   const current = isLanguage(i18n.language) ? i18n.language : "ru";
   return (
-    <div role="group" aria-label={t("landing.languageLabel")} className="flex flex-wrap gap-2">
+    <div
+      role="group"
+      aria-label={t("landing.languageLabel")}
+      className={cn("inline-flex rounded-full border border-line bg-paper p-1", className)}
+    >
       {[...LANGUAGES].reverse().map((lang) => (
         <button
           key={lang}
@@ -15,9 +20,10 @@ export function LanguageSwitch() {
           lang={lang}
           aria-pressed={current === lang}
           onClick={() => void setLanguage(lang)}
-          className={`min-h-12 rounded-full border-2 px-4 text-base font-semibold ${
-            current === lang ? "border-primary bg-primary text-primary-ink" : "border-ink bg-paper text-ink"
-          }`}
+          className={cn(
+            "min-h-11 rounded-full px-4 text-sm font-semibold transition-colors duration-150",
+            current === lang ? "bg-primary text-on-primary" : "text-ink hover:bg-primary-soft",
+          )}
         >
           {t(`common.language.${lang}`)}
         </button>

@@ -2,3 +2,5 @@
 import "@fontsource/noto-sans/400.css";
 import "@fontsource/noto-sans/600.css";
 import "@fontsource/noto-sans/700.css";
+// Literata — только крупные заголовки (docs/design.md); тоже со всеми сабсетами.
+import "@fontsource/literata/600.css";
