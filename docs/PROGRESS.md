@@ -45,8 +45,16 @@ npm run lint && npm run typecheck && npm test && npm run build
   - Итог: 28 таблиц ТЗ 9 + RLS (и на `alembic_version`), `alembic check` сравнивает и типы, и server default; офлайн-тест DDL без БД; ревью Codex — 1 раунд (3 major, 2 minor — исправлены), 64 теста зелёные.
 - [x] **0.3 Фронтенд-каркас** — критерии: Vite + React 18+ (ТЗ 3.3) + TS strict (без `any`, правило ESLint) + Tailwind + React Router + TanStack Query + i18next (ru/ky, неймспейсы 11.1, маркер `_review` в ky) + `vite-plugin-pwa` `injectManifest` со своим `src/sw.ts` + Noto Sans со всеми сабсетами; скрипты `dev/build/lint/typecheck/test/gen:api`; `vercel.json` с SPA-rewrite; `frontend/.env.example`; Vitest: ключи `ru.json` и `ky.json` совпадают (тест падает при расхождении); манифест по 14.2 (name, start_url `/`, standalone, portrait, иконки 192/512/maskable); в `dist/` есть `sw.js` и `manifest.webmanifest`; все 4 npm-проверки зелёные.
   - Итог: Vite 8 + React 19 + TS 5.9 strict, i18n на реальных неймспейсах (100 строк ТЗ 11.2, формы по роду), PWA injectManifest + манифест/иконки, Noto Sans с cyrillic-ext, `check-build.mjs`; ревью Codex — 1 раунд (2 major, 4 minor — исправлены), 38 тестов фронта + 64 бэкенда зелёные.
-- [ ] **0.4 Лендинг, умный редирект, CI, README** — критерии: лендинг `/` по 7.1 (фраза, 3 режима, 3 кнопки, дисклеймер 11.4, ссылка «Приватность»-заглушка); переключатель ru/ky меняет тексты и `<html lang>` (тест RTL); умный редирект — чистая функция с тестами на 4 случая (токен → `/app`, сессия → `/family`, оба → `/app`, ничего → лендинг); `.github/workflows/ci.yml` по 14.5 (Python 3.12 + `postgres:16` + `TEST_DATABASE_URL`, Node 22); README: локальный запуск и деплой; `./scripts/clean_check.sh` зелёный.
+- [x] **0.4 Лендинг, умный редирект, CI, README** — критерии: лендинг `/` по 7.1 (фраза, 3 режима, 3 кнопки, дисклеймер 11.4, ссылка «Приватность»-заглушка); переключатель ru/ky меняет тексты и `<html lang>` (тест RTL); умный редирект — чистая функция с тестами на 4 случая (токен → `/app`, сессия → `/family`, оба → `/app`, ничего → лендинг); `.github/workflows/ci.yml` по 14.5 (Python 3.12 + `postgres:16` + `TEST_DATABASE_URL`, Node 22); README: локальный запуск и деплой; `./scripts/clean_check.sh` зелёный.
+  - Итог: лендинг 7.1 с ru/ky, умный редирект в loader (точный ключ сессии Supabase, устойчив к ошибкам хранилища), CI (Python 3.12 + postgres:16, Node 22), Dockerfile, README с деплоем 14.4; ревью Codex — 1 раунд (2 major, 5 minor — исправлены; диапазон `engines` расширен до `^22.22.2 || ^24.15.0 || >=26`, в CI явно Node 22 по ТЗ 14.5), 64 + 71 тест зелёные, `clean_check.sh` зелёный.
   - Ручная проверка: лендинг открывается на телефоне, язык переключается.
+
+**Фаза 0 закрыта.** Ручная проверка (команда):
+1. `cd backend && alembic upgrade head && uvicorn app.main:app --port 8000` → `http://localhost:8000/api/health` отдаёт `{"status":"ok","db":"ok",…}`.
+2. `cd frontend && npm run dev` → `http://localhost:5173/`: лендинг, кнопки «Кыргызча / Русский» меняют тексты; три кнопки ведут на `/test`, `/auth/login`, `/app/pair` (пока заглушки).
+3. В консоли браузера `localStorage.setItem("es.deviceToken","x")` и обновить `/` → открывается `/app`.
+4. Открыть на телефоне через `cloudflared tunnel --url http://localhost:5173` — лендинг читается без горизонтальной прокрутки.
+5. Не проверено в реальном окружении: первый прогон GitHub Actions, сборка Docker-образа, деплой на Render/Vercel.
 
 ## Фаза 1 — Тест часов и гостевой режим (P0)
 
