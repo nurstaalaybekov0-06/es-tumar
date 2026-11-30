@@ -18,7 +18,9 @@ from app.schemas.recipients import (
     RecipientListItem,
     RecipientOut,
 )
+from app.services.signal_store import refresh_signals
 from app.services.storage import Storage, recipient_prefix
+from app.services.telegram import deliver
 
 router = APIRouter(prefix="/recipients", tags=["recipients"])
 logger = logging.getLogger(__name__)
@@ -108,7 +110,7 @@ async def get_recipient(rid: uuid.UUID, user: CurrentUser, session: Session) -> 
 
 @router.patch("/{rid}", response_model=RecipientOut)
 async def patch_recipient(
-    rid: uuid.UUID, body: RecipientChanges, member: Member, session: Session
+    rid: uuid.UUID, body: RecipientChanges, member: Member, session: Session, request: Request
 ) -> RecipientOut:
     recipient, role = await _load_for_member(session, rid, member.user_id, for_update=True)
     if body.get("support_level", recipient.support_level) != recipient.support_level:
@@ -117,7 +119,13 @@ async def patch_recipient(
     for field, value in body.items():
         setattr(recipient, field, value)
     result = _out(recipient, role)
+    messages = []
+    if {"support_level", "education_years"} & set(body):
+        # От режима зависит источник «Тесты», от образования — сила сигнала `clock_drop` (ТЗ 8.24).
+        await session.flush()
+        messages = await refresh_signals(session, rid, datetime.now(UTC))
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return result
 
 

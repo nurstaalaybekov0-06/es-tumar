@@ -1,6 +1,6 @@
 """Семья — наблюдения: Short IQCODE, повседневные дела, дневник (ТЗ 8.15, 10.3).
 
-Пересчёт сигналов после опросника и записи в дневник (и R4 по `sudden_confusion`) — задача 3.5.
+После опросника и записи в дневник пересчитываются сигналы (8.24); `sudden_confusion` сразу запускает R4.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Query, Response
+from fastapi import APIRouter, Body, Query, Request, Response
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,10 +32,13 @@ from app.schemas.observations import (
     QuestionnaireKind,
     QuestionnaireOut,
 )
+from app.services.acute import trigger_r4
 from app.services.observations import config
 from app.services.observations.iadl import iadl_flags, score_iadl
 from app.services.observations.iqcode import iqcode_flags, score_iqcode
 from app.services.observations.journal import JOURNAL_GROUPS
+from app.services.signal_store import refresh_signals
+from app.services.telegram import Outgoing, deliver
 
 router = APIRouter(tags=["observations"])
 
@@ -94,6 +97,7 @@ async def create_questionnaire(
     body: Annotated[QuestionnaireIn, Body()],
     member: Member,
     session: Session,
+    request: Request,
 ) -> QuestionnaireOut:
     """Подсчёт и флаги. Опросники одного подопечного идут по очереди: флаги зависят от предыдущего."""
     await session.execute(select(CareRecipient.id).where(CareRecipient.id == rid).with_for_update())
@@ -133,7 +137,9 @@ async def create_questionnaire(
     session.add(row)
     await session.flush()
     out = QuestionnaireOut(**_q_fields(row, await _names(session, [member.user_id])))
+    messages = await refresh_signals(session, rid, now)
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return out
 
 
@@ -269,7 +275,7 @@ async def list_journal(
 
 @router.post("/recipients/{rid}/journal", response_model=JournalEntryOut, status_code=201)
 async def create_journal_entry(
-    rid: uuid.UUID, body: JournalIn, member: Member, session: Session
+    rid: uuid.UUID, body: JournalIn, member: Member, session: Session, request: Request
 ) -> JournalEntryOut:
     now = datetime.now(UTC)
     occurred_at = body.occurred_at or now
@@ -289,12 +295,24 @@ async def create_journal_entry(
     await session.refresh(entry)
     names = await _names(session, [member.user_id])
     out = _entry_out(entry, names.get(member.user_id), member.user_id, member.is_owner)
+    messages: list[Outgoing] = []
+    if entry.kind == "sudden_confusion":  # R4 — сразу (ТЗ 8.24.4)
+        recipient = await session.get(CareRecipient, rid, with_for_update=True)
+        if recipient is not None:
+            payload = {"source": "journal", "entry_id": str(entry.id), "occurred_at": occurred_at.isoformat()}
+            messages.append(
+                await trigger_r4(session, recipient, occurred_at=occurred_at, payload=payload, now=now)
+            )
+    messages += await refresh_signals(session, rid, now)
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return out
 
 
 @router.delete("/journal/{entry_id}", status_code=204, response_class=Response)
-async def delete_journal_entry(entry_id: uuid.UUID, user: CurrentUser, session: Session) -> Response:
+async def delete_journal_entry(
+    entry_id: uuid.UUID, user: CurrentUser, session: Session, request: Request
+) -> Response:
     """Удалить запись может её автор или владелец круга; посторонний получает 404."""
     entry = await session.get(JournalEntry, entry_id)
     if entry is None:
@@ -309,5 +327,7 @@ async def delete_journal_entry(entry_id: uuid.UUID, user: CurrentUser, session: 
     )
     if removed is None:  # параллельное удаление
         raise not_found()
+    messages = await refresh_signals(session, entry.recipient_id, datetime.now(UTC))
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return Response(status_code=204)

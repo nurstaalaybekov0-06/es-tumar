@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from app import __version__
 from app.api import dev, device, device_sessions, public
 from app.api.deps import UserRateLimiter
-from app.api.family import account, circle, devices, index, observations, recipients, sessions
+from app.api.family import account, circle, devices, index, observations, recipients, sessions, signals
 from app.config import Settings, get_settings
 from app.db import create_engine, create_sessionmaker
 from app.errors import (
@@ -23,6 +23,7 @@ from app.errors import (
 from app.ml.digits import load_recognizer
 from app.security import TokenVerifier
 from app.services.storage import create_storage
+from app.services.telegram import create_sender
 
 API_PREFIX = "/api"
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Проверка JWT Supabase через JWKS; ключи загружаются лениво при первом запросе семьи.
     app.state.token_verifier = TokenVerifier.for_supabase(settings.SUPABASE_URL, settings.SUPABASE_JWT_SECRET)
     app.state.user_rate_limiter = UserRateLimiter(settings.USER_RATE_LIMIT)
+    app.state.telegram = create_sender(settings)
     app.state.storage = create_storage(
         settings.SUPABASE_URL,
         settings.SUPABASE_SECRET_KEY,
@@ -99,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sessions.router, prefix=API_PREFIX)
     app.include_router(index.router, prefix=API_PREFIX)
     app.include_router(observations.router, prefix=API_PREFIX)
+    app.include_router(signals.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
     return app

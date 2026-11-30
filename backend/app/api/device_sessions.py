@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
@@ -27,6 +27,8 @@ from app.schemas.sessions import (
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.scorer import score_clock
 from app.services.sessions import decide_session, local_day, refresh_index, session_block_code
+from app.services.signal_store import refresh_signals
+from app.services.telegram import deliver
 
 router = APIRouter(
     prefix="/device",
@@ -131,7 +133,9 @@ async def finish_session(
 
 
 @router.post("/games", response_model=GameResultOut, status_code=201, max_body_size=MAX_JSON_BODY)
-async def save_game(body: GameResultIn, device: CurrentDevice, session: Session) -> GameResultOut:
+async def save_game(
+    body: GameResultIn, device: CurrentDevice, session: Session, request: Request
+) -> GameResultOut:
     """Результат игры; в индекс идёт только первая попытка игры за местный день (ТЗ 8.4)."""
     recipient = await _lock_recipient(session, device)
     await _check_result_session(
@@ -168,7 +172,9 @@ async def save_game(body: GameResultIn, device: CurrentDevice, session: Session)
     )
     session.add(row)
     await refresh_index(session, recipient, {day}, now)
+    messages = await refresh_signals(session, recipient.id, now)  # после каждого результата (ТЗ 8.24.1)
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return GameResultOut(id=row.id, counts_for_index=row.counts_for_index, local_day=day.isoformat())
 
 
@@ -184,6 +190,7 @@ async def save_clock_test(
     device: CurrentDevice,
     session: Session,
     recognizer: Annotated[DigitRecognizer | None, Depends(get_recognizer)],
+    request: Request,
 ) -> ClockScoreResponse:
     """Тест часов в ежемесячной проверке: оценка с учётом образования и сохранение (ТЗ 8.1.8, 10.6)."""
     recipient = await _lock_recipient(session, device)
@@ -212,5 +219,7 @@ async def save_clock_test(
         )
     )
     await refresh_index(session, recipient, set(), now)
+    messages = await refresh_signals(session, recipient.id, now)
     await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
     return result

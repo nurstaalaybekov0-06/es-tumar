@@ -502,6 +502,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Signals
+         * @description Сохранённый расчёт; если его ещё не было — считаем без сохранения и без сообщений.
+         */
+        get: operations["get_signals_api_recipients__rid__signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/acute/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acute Resolve
+         * @description «Состояние вернулось к обычному» — досрочно закрыть окно острого состояния (любой участник круга).
+         */
+        post: operations["acute_resolve_api_recipients__rid__acute_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1615,6 +1655,57 @@ export interface components {
             excluded_from_index: boolean;
             /** Excluded Reason */
             excluded_reason: ("unwell" | "acute" | "manual") | null;
+        };
+        /** SignalReasonOut */
+        SignalReasonOut: {
+            /** Code */
+            code: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Strong */
+            strong: boolean;
+            /** Text */
+            text: string;
+        };
+        /** SignalSourceOut */
+        SignalSourceOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "tests" | "observations" | "daily_life" | "mood";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "warn" | "na";
+            /** Title */
+            title: string;
+            /** Reasons */
+            reasons: components["schemas"]["SignalReasonOut"][];
+        };
+        /** SignalsOut */
+        SignalsOut: {
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "watch" | "discuss" | "visit" | "urgent";
+            /** Title */
+            title: string;
+            /** Text */
+            text: string;
+            /** Computed At */
+            computed_at: string | null;
+            /** Sources */
+            sources: components["schemas"]["SignalSourceOut"][];
+            /** Acute Since */
+            acute_since: string | null;
+            /** Acute Window Until */
+            acute_window_until: string | null;
         };
         /** StrokeIn */
         StrokeIn: {
@@ -2868,6 +2959,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_signals_api_recipients__rid__signals_get: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    acute_resolve_api_recipients__rid__acute_resolve_post: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsOut"];
+                };
             };
             /** @description Ошибка API */
             default: {
