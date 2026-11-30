@@ -16,6 +16,7 @@ from typing import Literal
 import numpy as np
 
 from app.services.clock import config as cfg
+from app.services.clock.geometry import expected_angle
 from app.services.clock.types import ClockInput, PhaseName
 
 # Шаблоны цифр: полилинии в единичном боксе (x ∈ [0, 1] → ширина 0.6h, y ∈ [0, 1] → высота h, y вниз).
@@ -138,10 +139,13 @@ class _Builder:
         self.rng = np.random.default_rng(spec.seed)
         self.r = spec.radius * spec.scale
         size = spec.canvas * spec.scale
+        if not math.isfinite(self.r) or self.r <= 0 or not 0 < size <= cfg.MAX_CANVAS_SIDE:
+            raise ValueError("synthetic clock requires a positive radius and a valid canvas size")
         self.size = size
         self.cx = size / 2.0 + spec.center_offset[0] * spec.scale
         self.cy = size / 2.0 + spec.center_offset[1] * spec.scale
         self.t = 0.0
+        self.point_count = 0
         self.strokes: list[dict[str, object]] = []
         self.events: list[dict[str, object]] = []
 
@@ -151,10 +155,19 @@ class _Builder:
         return self.cx + radius_r * self.r * math.sin(a), self.cy - radius_r * self.r * math.cos(a)
 
     def _densify(self, poly: list[tuple[float, float]], step: float) -> np.ndarray:
+        if step <= 0:
+            raise ValueError("synthetic radius is too small to sample points")
         pts = np.asarray(poly, dtype=float)
+        budget = cfg.MAX_POINTS - self.point_count
+        if budget == 0:
+            raise ValueError("too many points in synthetic clock")
         out = [pts[0]]
         for a, b in itertools.pairwise(pts):
-            n = max(1, math.ceil(float(np.linalg.norm(b - a)) / step))
+            density = math.dist(a, b) / step
+            remaining = budget - len(out)
+            if remaining == 0 or not math.isfinite(density) or density > remaining:
+                raise ValueError("too many points in synthetic clock")
+            n = max(1, math.ceil(density))
             for k in range(1, n + 1):
                 out.append(a + (b - a) * k / n)
         return np.asarray(out)
@@ -166,12 +179,19 @@ class _Builder:
         label: str | None = None,
         undone: bool = False,
         step_r: float = 0.015,
+        x_bounds: tuple[float, float] | None = None,
     ) -> None:
+        if len(self.strokes) >= cfg.MAX_STROKES:
+            raise ValueError("too many strokes in synthetic clock")
         pts = self._densify(poly, step_r * self.r)
         pts = pts + self.rng.normal(0.0, self.spec.noise_r * self.r, size=pts.shape)
+        if x_bounds is not None:
+            # Джиттер не должен закрывать зазор между соседними цифрами.
+            pts[:, 0] = np.clip(pts[:, 0], *x_bounds)
+        self.point_count += len(pts)
         points = []
         for x, y in pts:
-            points.append([round(float(x), 2), round(float(y), 2), int(self.t), 0.5])
+            points.append([float(x), float(y), int(self.t), 0.5])
             self.t += POINT_DT_MS
         stroke: dict[str, object] = {"phase": phase, "undone": undone, "points": points}
         if label is not None:
@@ -186,24 +206,24 @@ class _Builder:
         xs = [x for poly in DIGIT_TEMPLATES[digit] for x, _ in poly]
         return min(xs) * DIGIT_WIDTH_RATIO * h, max(xs) * DIGIT_WIDTH_RATIO * h
 
-    def draw_text(
-        self, text: str, x: float, y: float, phase: PhaseName, h: float, label: bool = True
-    ) -> None:
+    def draw_text(self, text: str, x: float, y: float, phase: PhaseName, h: float) -> None:
         """Число из цифр с центром в (x, y); зазор между цифрами — digit_gap_r * R."""
         gap = self.spec.digit_gap_r * self.r
         spans = [self.digit_width(d, h) for d in text]
         total = sum(hi - lo for lo, hi in spans) + gap * (len(text) - 1)
         left = x - total / 2.0
         for i, (digit, (lo, hi)) in enumerate(zip(text, spans, strict=True)):
+            if i:
+                self.pause(270)
             ox = left - lo
             oy = y - h / 2.0
-            for poly in DIGIT_TEMPLATES[digit]:
+            right = left + hi - lo
+            for j, poly in enumerate(DIGIT_TEMPLATES[digit]):
+                if j:
+                    self.pause(120)
                 scaled = [(ox + px * DIGIT_WIDTH_RATIO * h, oy + py * h) for px, py in poly]
-                self.stroke(scaled, phase, label=digit if label else None, step_r=0.012)
-                self.pause(120)
-            left += (hi - lo) + gap
-            if i < len(text) - 1:
-                self.pause(150)
+                self.stroke(scaled, phase, label=digit, step_r=0.012, x_bounds=(left, right))
+            left = right + gap
 
     def number_angle(self, n: int) -> float:
         s = self.spec
@@ -212,9 +232,9 @@ class _Builder:
         if s.half == "right":
             angle = 15.0 + (n % 12) * (150.0 / 11.0)
         elif s.ccw:
-            angle = (360.0 - (n % 12) * 30.0) % 360.0
+            angle = -expected_angle(n)
         else:
-            angle = (n % 12) * 30.0
+            angle = expected_angle(n)
         return (angle + s.angle_offsets.get(n, 0.0)) % 360.0
 
     # --- этапы ----------------------------------------------------------------------------------
@@ -239,18 +259,18 @@ class _Builder:
         if s.order == "anchoring":
             anchors = [n for n in (12, 3, 6, 9) if n in numbers]
             numbers = anchors + [n for n in numbers if n not in anchors]
-        for n in numbers:
-            x, y = self.polar(self.number_angle(n), s.radius_overrides.get(n, s.number_ring_r))
-            self.draw_text(str(n), x, y, "numbers", h)
-            self.pause(float(self.rng.uniform(*s.pause_range_s)) * 1000.0)
-        for n in s.duplicates:
-            x, y = self.polar(self.number_angle(n), 0.6)
-            self.draw_text(str(n), x, y, "numbers", h)
-            self.pause(1000)
-        for text, angle, radius_r in s.extra_numbers:
+        positions = [
+            (str(n), self.number_angle(n), s.radius_overrides.get(n, s.number_ring_r)) for n in numbers
+        ]
+        positions.extend((str(n), self.number_angle(n), 0.6) for n in s.duplicates)
+        positions.extend(s.extra_numbers)
+        for i, (text, angle, radius_r) in enumerate(positions):
+            if i:
+                gap_ms = float(self.rng.uniform(*s.pause_range_s)) * 1000.0
+                # stroke уже сдвинул t на интервал после последней точки.
+                self.pause(max(0.0, gap_ms - POINT_DT_MS))
             x, y = self.polar(angle, radius_r)
             self.draw_text(text, x, y, "numbers", h)
-            self.pause(1000)
         for k in range(s.undo_strokes):
             x, y = self.polar(45.0 + 90.0 * k, 0.45)
             d = 0.06 * self.r
@@ -277,20 +297,23 @@ class _Builder:
             self.pause(300)
             self.draw_text("10", self.cx + 0.2 * self.r, self.cy, "hands", h)
             return
-        if s.hands_style == "tick" and len(s.hands) == 2:
+        traces = 2 if s.double_trace else 1
+        tick = s.hands_style == "tick" and len(s.hands) == 2
+        if tick:
             first, second = s.hands
             poly = [
                 self.polar(first.angle, first.length_r),
                 (self.cx, self.cy),
                 self.polar(second.angle, second.length_r),
             ]
-            self.stroke(poly, "hands")
-            return
-        for hand in s.hands:
-            traces = 2 if s.double_trace else 1
             for _ in range(traces):
-                self.stroke(self.hand_poly(hand), "hands")
+                self.stroke(poly, "hands")
                 self.pause(300)
+        for hand in s.hands:
+            if not tick:
+                for _ in range(traces):
+                    self.stroke(self.hand_poly(hand), "hands")
+                    self.pause(300)
             if hand.arrowhead:
                 tip = self.polar(hand.angle, hand.length_r)
                 for side in (150.0, -150.0):
@@ -298,7 +321,8 @@ class _Builder:
                     barb = (tip[0] + 0.1 * self.r * math.sin(a), tip[1] - 0.1 * self.r * math.cos(a))
                     self.stroke([tip, barb], "hands")
                     self.pause(200)
-            self.pause(900)
+            if not tick or hand.arrowhead:
+                self.pause(900)
 
     def build(self) -> ClockInput:
         phases: list[dict[str, object]] = []

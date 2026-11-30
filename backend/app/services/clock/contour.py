@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from app.services.clock import config as cfg
-from app.services.clock.geometry import angles_deg, fit_circle_kasa, resample
-from app.services.clock.types import Circle, ContourResult, Finding, Stroke
+from app.services.clock.geometry import angles_deg, bbox, fit_circle_kasa
+from app.services.clock.types import Circle, ContourResult, Finding, Stroke, active
 
 
 def fallback_circle(canvas_w: float, canvas_h: float) -> Circle:
     """Проход (а) при отсутствии контура: центр холста, R = 0.4 * min(w, h)."""
-    return Circle(cx=canvas_w / 2.0, cy=canvas_h / 2.0, r=cfg.FALLBACK_R_RATIO * min(canvas_w, canvas_h))
+    r = max(math.ulp(0.0), cfg.FALLBACK_R_RATIO * min(canvas_w, canvas_h))
+    return Circle(cx=canvas_w / 2.0, cy=canvas_h / 2.0, r=r)
 
 
 def _missing(canvas_w: float, canvas_h: float) -> ContourResult:
@@ -25,30 +28,26 @@ def _missing(canvas_w: float, canvas_h: float) -> ContourResult:
 
 def score_contour(strokes: list[Stroke], canvas_w: float, canvas_h: float) -> ContourResult:
     """Подгонка окружности по штрихам этапа `contour`, метрики и балл 0–2."""
-    strokes = [s for s in strokes if len(s.pts) >= 2]
+    strokes = active(strokes, "contour")
     if not strokes:
         return _missing(canvas_w, canvas_h)
 
     raw = np.concatenate([s.pts for s in strokes])
-    if len(raw) < cfg.CONTOUR_MIN_POINTS:
-        return _missing(canvas_w, canvas_h)
     fit = fit_circle_kasa(raw)
     if fit is None:
         return _missing(canvas_w, canvas_h)
     cx, cy, r = fit
 
-    # Покрытие считаем по переразбитым штрихам: при быстром рисовании точки идут редко.
-    dense = np.concatenate([resample(s.pts, cfg.CONTOUR_RESAMPLE_STEP_R * r) for s in strokes])
     dist = np.hypot(raw[:, 0] - cx, raw[:, 1] - cy)
-    roundness_err = float(np.sqrt(np.mean((dist - r) ** 2)) / r)
-    sectors = np.floor(angles_deg(dense, cx, cy) / (360.0 / cfg.CONTOUR_SECTORS)).astype(int)
-    coverage = len(np.unique(np.clip(sectors, 0, cfg.CONTOUR_SECTORS - 1))) / cfg.CONTOUR_SECTORS
-    w = float(raw[:, 0].max() - raw[:, 0].min())
-    h = float(raw[:, 1].max() - raw[:, 1].min())
-    aspect = min(w, h) / max(w, h) if max(w, h) > 0 else 0.0
+    roundness_err = float(np.sqrt(np.mean(((dist - r) / r) ** 2)))
+    sectors = np.floor(angles_deg(raw, cx, cy) * (cfg.CONTOUR_SECTORS / 360.0)).astype(int)
+    coverage = np.unique(sectors).size / cfg.CONTOUR_SECTORS
+    x_min, y_min, x_max, y_max = bbox(raw)
+    w, h = x_max - x_min, y_max - y_min
+    aspect = min(w, h) / max(w, h)
     closure_gap = None
     if len(strokes) == 1:
-        closure_gap = float(np.linalg.norm(strokes[0].pts[0] - strokes[0].pts[-1]) / r)
+        closure_gap = math.dist(strokes[0].pts[0], strokes[0].pts[-1]) / r
 
     if (
         coverage >= cfg.CONTOUR_SCORE2_COVERAGE

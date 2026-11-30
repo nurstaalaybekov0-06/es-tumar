@@ -8,16 +8,25 @@ from __future__ import annotations
 
 MODEL_VERSION_RULES = "clock-rules-1.0"
 
+# --- Вход и вычислительные лимиты ----------------------------------------------------------------
+MAX_STROKES = 400
+MAX_POINTS = 20_000
+MAX_EVENTS = MAX_STROKES * 2
+MAX_CANVAS_SIDE = 4096
+MAX_DEVICE_PIXEL_RATIO = 10
+# Pointer capture позволяет выйти за холст. Ограничение оставляет запас за его границами.
+MAX_COORDINATE_MAGNITUDE = 16 * MAX_CANVAS_SIDE
+MAX_TIME_MS = 2**53 - 1  # наибольшее безопасное целое JavaScript
+MAX_RESAMPLED_POINTS = 1024  # на штрих, в том числе при аномально малом R
+
 # --- Шаг A. Контур --------------------------------------------------------------------------------
 CONTOUR_SECTORS = 36  # 10-градусные секторы для coverage
-CONTOUR_RESAMPLE_STEP_R = 0.02  # плотность точек при подсчёте покрытия
 CONTOUR_SCORE2_COVERAGE = 0.94
 CONTOUR_SCORE2_ROUNDNESS = 0.08
 CONTOUR_SCORE2_ASPECT = 0.85
 CONTOUR_SCORE1_COVERAGE = 0.60
 CONTOUR_SCORE1_ROUNDNESS = 0.20
 CONTOUR_TOO_SMALL_RATIO = 0.15  # R < 0.15 * min(w, h) холста — только информативно
-CONTOUR_MIN_POINTS = 5
 
 # Нет контура: центр и радиус оцениваются в два прохода (ТЗ 8.1.4, шаг A, п. 4).
 FALLBACK_R_RATIO = 0.4  # R = 0.4 * min(w, h) холста
@@ -36,6 +45,7 @@ SPLIT_MIN_CONF = 0.6
 CONTEXT_MAX_CONF = 0.6  # ниже — контекстное декодирование по положению
 CONTEXT_MIN_PROB = 0.2
 UNREADABLE_CONF = 0.5
+LABEL_HINT_CONFIDENCE = 0.99
 MERGE_MAX_GAP_H = 0.6  # склейка «1» + следующая цифра: зазор < 0.6h
 MERGE_MAX_DY_H = 0.5  # вертикальные центры отличаются меньше чем на 0.5h
 MERGE_FALLBACK_GAP_H = 0.3  # не подряд по времени — только если зазор < 0.3h

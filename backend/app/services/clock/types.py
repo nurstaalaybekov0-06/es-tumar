@@ -2,27 +2,41 @@
 
 from __future__ import annotations
 
-import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
+
+from app.services.clock import config as cfg
+from app.services.clock.config import MAX_CANVAS_SIDE, MAX_POINTS, MAX_STROKES
+from app.services.clock.geometry import path_length
 
 PhaseName = Literal["contour", "numbers", "hands"]
 PHASES: tuple[PhaseName, ...] = ("contour", "numbers", "hands")
 
-MAX_STROKES = 400
-MAX_POINTS = 20_000
-MAX_CANVAS_SIDE = 4096
+Coordinate = Annotated[
+    float, Field(strict=True, ge=-cfg.MAX_COORDINATE_MAGNITUDE, le=cfg.MAX_COORDINATE_MAGNITUDE)
+]
+TimingMillis = Annotated[float, Field(strict=True, ge=0, le=cfg.MAX_TIME_MS)]
 
 
 class Canvas(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    width: Annotated[float, Field(gt=0, le=MAX_CANVAS_SIDE)]
-    height: Annotated[float, Field(gt=0, le=MAX_CANVAS_SIDE)]
-    dpr: Annotated[float, Field(gt=0, le=10)] = 1.0
+    width: Annotated[float, Field(strict=True, gt=0, le=MAX_CANVAS_SIDE)]
+    height: Annotated[float, Field(strict=True, gt=0, le=MAX_CANVAS_SIDE)]
+    dpr: Annotated[float, Field(strict=True, gt=0, le=cfg.MAX_DEVICE_PIXEL_RATIO)] = 1.0
 
 
 class DeviceInfo(BaseModel):
@@ -36,33 +50,48 @@ class PhaseTiming(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: PhaseName
-    shown_at: Annotated[float, Field(ge=0)]
-    done_at: Annotated[float, Field(ge=0)] | None = None
+    shown_at: TimingMillis
+    done_at: TimingMillis | None = None
+
+    @model_validator(mode="after")
+    def _check_interval(self) -> PhaseTiming:
+        if self.done_at is not None and self.done_at < self.shown_at:
+            raise ValueError("done_at must be >= shown_at")
+        return self
+
+
+def _normalize_point_time(value: object) -> object:
+    # Старые фикстуры могли сериализовать целые миллисекунды как 812.0.
+    if isinstance(value, float) and 0 <= value <= cfg.MAX_TIME_MS and value.is_integer():
+        return int(value)
+    return value
 
 
 # Точка = [x, y, t, p]: логические px, t — мс от начала теста, p — давление (0.5, если нет).
-Point = tuple[float, float, float, float]
+Point = tuple[
+    Coordinate,
+    Coordinate,
+    Annotated[int, Field(strict=True, ge=0, le=cfg.MAX_TIME_MS), BeforeValidator(_normalize_point_time)],
+    Annotated[float, Field(strict=True, ge=0, le=1)],
+]
 
 
 class StrokeIn(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     phase: PhaseName
-    undone: bool = False
-    points: list[Point]
+    undone: StrictBool = False
+    points: Annotated[list[Point], Field(max_length=MAX_POINTS)]
     # Служебная метка синтетических штрихов для LabelHintRecognizer (тесты и демо-данные).
-    label: Annotated[str, Field(max_length=4)] | None = Field(default=None, alias="_label")
+    label: Annotated[str, Field(min_length=1, max_length=1, pattern=r"^[0-9]$")] | None = Field(
+        default=None, alias="_label"
+    )
 
     @field_validator("points")
     @classmethod
-    def _finite_points(cls, points: list[Point]) -> list[Point]:
-        for x, y, t, p in points:
-            if not all(math.isfinite(v) for v in (x, y, t, p)):
-                raise ValueError("point coordinates must be finite numbers")
-            if t < 0:
-                raise ValueError("point time must be >= 0")
-            if not 0 <= p <= 1:
-                raise ValueError("pressure must be within [0, 1]")
+    def _check_point_times(cls, points: list[Point]) -> list[Point]:
+        if any(first[2] > second[2] for first, second in pairwise(points)):
+            raise ValueError("point times must be non-decreasing")
         return points
 
 
@@ -71,7 +100,7 @@ class EventIn(BaseModel):
 
     type: Literal["undo", "clear"]
     phase: PhaseName
-    t: Annotated[float, Field(ge=0)]
+    t: TimingMillis
 
 
 class ClockInput(BaseModel):
@@ -83,7 +112,29 @@ class ClockInput(BaseModel):
     device: DeviceInfo | None = None
     phases: Annotated[list[PhaseTiming], Field(max_length=3)]
     strokes: Annotated[list[StrokeIn], Field(max_length=MAX_STROKES)]
-    events: Annotated[list[EventIn], Field(max_length=MAX_STROKES * 2)] = []
+    events: Annotated[list[EventIn], Field(max_length=cfg.MAX_EVENTS)] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_raw_limits(cls, data: object) -> object:
+        # Проверяем размеры массивов JSON до поэлементной валидации и выделения памяти под точки.
+        if not isinstance(data, Mapping) or not isinstance(strokes := data.get("strokes"), (list, tuple)):
+            return data
+        if len(strokes) > MAX_STROKES:
+            raise ValueError(f"too many strokes: {len(strokes)} > {MAX_STROKES}")
+        total = 0
+        for stroke in strokes:
+            if isinstance(stroke, StrokeIn):
+                points = stroke.points
+            elif isinstance(stroke, Mapping):
+                points = stroke.get("points")
+            else:
+                continue
+            if isinstance(points, (list, tuple)):
+                total += len(points)
+                if total > MAX_POINTS:
+                    raise ValueError(f"too many points: {total} > {MAX_POINTS}")
+        return data
 
     @model_validator(mode="after")
     def _check_limits(self) -> ClockInput:
@@ -109,9 +160,7 @@ class Stroke:
 
     @property
     def length(self) -> float:
-        if len(self.pts) < 2:
-            return 0.0
-        return float(np.linalg.norm(np.diff(self.pts, axis=0), axis=1).sum())
+        return path_length(self.pts)
 
     @property
     def start_t(self) -> float:

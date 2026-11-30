@@ -10,9 +10,8 @@ from typing import Protocol
 
 import numpy as np
 
+from app.services.clock.config import LABEL_HINT_CONFIDENCE
 from app.services.clock.types import Stroke
-
-LABEL_HINT_CONFIDENCE = 0.99
 
 
 class DigitRecognizer(Protocol):
@@ -32,7 +31,7 @@ class LabelHintRecognizer:
             labels = {s.label for s in glyph}
             if len(labels) == 1:
                 (label,) = labels
-                if label is not None and len(label) == 1 and label.isdigit():
+                if label is not None and len(label) == 1 and label.isascii() and label.isdigit():
                     probs = np.full(10, (1.0 - LABEL_HINT_CONFIDENCE) / 9.0)
                     probs[int(label)] = LABEL_HINT_CONFIDENCE
                     out.append(probs)
