@@ -1,0 +1,37 @@
+# секреты
+.env
+.env.*
+!.env.example
+backend/.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/dev-dist/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# ML (данные и чекпоинты)
+ml/data/
+ml/checkpoints/
+
+# локальное
+.DS_Store
+.idea/
+.vscode/
+*.log
+.local/
