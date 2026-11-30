@@ -59,6 +59,49 @@ export interface paths {
         patch: operations["patch_me_api_me_patch"];
         trace?: never;
     };
+    "/api/recipients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Recipients */
+        get: operations["list_recipients_api_recipients_get"];
+        put?: never;
+        /**
+         * Create Recipient
+         * @description Мастер «Добавить близкого»: создатель становится владельцем круга заботы.
+         */
+        post: operations["create_recipient_api_recipients_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Recipient */
+        get: operations["get_recipient_api_recipients__rid__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Recipient
+         * @description Удалить подопечного и все данные: файлы Storage и строки БД каскадом (ТЗ 10.3, 12). Только владелец.
+         */
+        delete: operations["delete_recipient_api_recipients__rid__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Recipient */
+        patch: operations["patch_recipient_api_recipients__rid__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -358,6 +401,213 @@ export interface components {
             /** Mean Speed */
             mean_speed: number | null;
         };
+        /**
+         * RecipientCreate
+         * @description Мастер «Добавить близкого» (ТЗ 6.1, шаги 1–4).
+         */
+        RecipientCreate: {
+            /** Display Name */
+            display_name: string;
+            /** Full Name */
+            full_name: string;
+            /** Birth Year */
+            birth_year?: number | null;
+            /**
+             * Locale
+             * @default ky
+             * @enum {string}
+             */
+            locale: "ru" | "ky";
+            /** Grammatical Gender */
+            grammatical_gender?: ("f" | "m") | null;
+            /** Education Years */
+            education_years?: number | null;
+            /** Reads Writes */
+            reads_writes?: boolean | null;
+            /**
+             * Wears Glasses
+             * @default false
+             */
+            wears_glasses: boolean;
+            /**
+             * Hearing Aid
+             * @default false
+             */
+            hearing_aid: boolean;
+            /**
+             * Support Level
+             * @default independent
+             * @enum {string}
+             */
+            support_level: "independent" | "supported" | "supervised";
+            /** Relation */
+            relation?: string | null;
+            /**
+             * Consent
+             * @constant
+             */
+            consent: true;
+        };
+        /**
+         * RecipientListItem
+         * @description Карточка в списке `/family` (ТЗ 6.1): имя, был(а) в приложении, индекс, непрочитанные тревоги.
+         */
+        RecipientListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Support Level
+             * @enum {string}
+             */
+            support_level: "independent" | "supported" | "supervised";
+            /**
+             * Signal Level
+             * @enum {string}
+             */
+            signal_level: "watch" | "discuss" | "visit" | "urgent";
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Index Value */
+            index_value: number | null;
+            /** Unread Alerts */
+            unread_alerts: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+        };
+        /** RecipientOut */
+        RecipientOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /** Full Name */
+            full_name: string;
+            /** Birth Year */
+            birth_year: number | null;
+            /**
+             * Locale
+             * @enum {string}
+             */
+            locale: "ru" | "ky";
+            /** Timezone */
+            timezone: string;
+            /** Grammatical Gender */
+            grammatical_gender: ("f" | "m") | null;
+            /** Education Years */
+            education_years: number | null;
+            /** Reads Writes */
+            reads_writes: boolean | null;
+            /** Wears Glasses */
+            wears_glasses: boolean;
+            /** Hearing Aid */
+            hearing_aid: boolean;
+            /**
+             * Support Level
+             * @enum {string}
+             */
+            support_level: "independent" | "supported" | "supervised";
+            /** Support Level Changed At */
+            support_level_changed_at: string | null;
+            /** Show Results To Elder */
+            show_results_to_elder: boolean;
+            /** Home Address */
+            home_address: string | null;
+            /** Home Lat */
+            home_lat: number | null;
+            /** Home Lng */
+            home_lng: number | null;
+            /** Safe Zone Radius M */
+            safe_zone_radius_m: number;
+            /** Safe Zone Enabled */
+            safe_zone_enabled: boolean;
+            /** Fall Detection Enabled */
+            fall_detection_enabled: boolean;
+            /** Checkin Enabled */
+            checkin_enabled: boolean;
+            /**
+             * Checkin Deadline
+             * Format: time
+             */
+            checkin_deadline: string;
+            /**
+             * Signal Level
+             * @enum {string}
+             */
+            signal_level: "watch" | "discuss" | "visit" | "urgent";
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "member";
+        };
+        /**
+         * RecipientPatch
+         * @description Изменение профиля и настроек (ТЗ 10.3).
+         *
+         *     Профиль, режим, показ результатов, дом, геозона, детектор падений, утренняя отметка.
+         */
+        RecipientPatch: {
+            /** Display Name */
+            display_name?: string | null;
+            /** Full Name */
+            full_name?: string | null;
+            /** Birth Year */
+            birth_year?: number | null;
+            /** Locale */
+            locale?: ("ru" | "ky") | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Grammatical Gender */
+            grammatical_gender?: ("f" | "m") | null;
+            /** Education Years */
+            education_years?: number | null;
+            /** Reads Writes */
+            reads_writes?: boolean | null;
+            /** Wears Glasses */
+            wears_glasses?: boolean | null;
+            /** Hearing Aid */
+            hearing_aid?: boolean | null;
+            /** Support Level */
+            support_level?: ("independent" | "supported" | "supervised") | null;
+            /** Show Results To Elder */
+            show_results_to_elder?: boolean | null;
+            /** Home Address */
+            home_address?: string | null;
+            /** Home Lat */
+            home_lat?: number | null;
+            /** Home Lng */
+            home_lng?: number | null;
+            /** Safe Zone Radius M */
+            safe_zone_radius_m?: number | null;
+            /** Safe Zone Enabled */
+            safe_zone_enabled?: boolean | null;
+            /** Fall Detection Enabled */
+            fall_detection_enabled?: boolean | null;
+            /** Checkin Enabled */
+            checkin_enabled?: boolean | null;
+            /** Checkin Deadline */
+            checkin_deadline?: string | null;
+        };
         /** StrokeIn */
         StrokeIn: {
             /**
@@ -602,6 +852,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_recipients_api_recipients_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientListItem"][];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_recipient_api_recipients_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipientCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_recipient_api_recipients__rid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_recipient_api_recipients__rid__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_recipient_api_recipients__rid__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipientPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientOut"];
                 };
             };
             /** @description Ошибка API */
