@@ -31,11 +31,11 @@ export function ClockInspector({ input, detected, className }: Props) {
       <ClockReplay input={input} overlay={overlay && detected?.circle && <ClockOverlay detected={detected} layers={layers} />} />
       {detected?.circle && (
         <div className="flex flex-col gap-2">
-          <Button variant="quiet" aria-pressed={overlay} className="self-start" onClick={() => setOverlay((v) => !v)}>
+          <Button variant="neutral" size="compact" aria-pressed={overlay} className="self-start" onClick={() => setOverlay((v) => !v)}>
             {t("clock.inspect.overlay")}
           </Button>
           {overlay && (
-            <div role="group" aria-label={t("clock.inspect.layersLabel")} className="flex flex-wrap gap-2">
+            <div role="group" aria-label={t("clock.inspect.layersLabel")} className="grid grid-cols-2 gap-2">
               {OVERLAY_LAYERS.map((layer) => (
                 <button
                   key={layer}
@@ -43,8 +43,8 @@ export function ClockInspector({ input, detected, className }: Props) {
                   aria-pressed={layers[layer]}
                   onClick={() => setLayers((v) => ({ ...v, [layer]: !v[layer] }))}
                   className={cn(
-                    "min-h-10 rounded-sm border px-3 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-150",
-                    layers[layer] ? "border-lake bg-lake-soft text-lake" : "border-line bg-paper text-ink-muted hover:border-ink",
+                    "min-h-control-small rounded-sm border px-2 py-1 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-150",
+                    layers[layer] ? "border-lake bg-lake-soft text-lake hover:border-ink" : "border-control-line bg-paper text-ink-muted hover:bg-sage",
                   )}
                 >
                   {t(`clock.inspect.layers.${layer}`)}

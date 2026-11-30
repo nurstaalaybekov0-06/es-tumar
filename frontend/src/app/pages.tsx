@@ -9,7 +9,7 @@ const GuestTest = lazy(() => import("@/public/GuestTest").then((m) => ({ default
 export function GuestTestPage() {
   const { t } = useTranslation();
   return (
-    <Suspense fallback={<LoadingState text={t("common.loading")} />}>
+    <Suspense fallback={<main className="mx-auto max-w-3xl px-4 py-6 sm:px-6"><LoadingState text={t("common.loading")} /></main>}>
       <GuestTest />
     </Suspense>
   );

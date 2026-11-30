@@ -107,9 +107,11 @@ export function ClockReplay({ input, overlay }: { input: ClockInput; overlay: Re
       {strokes.length === 0 && <p className="text-sm text-ink-muted">{t("clock.inspect.empty")}</p>}
 
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid justify-items-start gap-2">
           <Button
             variant="neutral"
+            size="compact"
+            block
             disabled={!canPlay}
             onClick={() => setPlayback((current) => ({
               ...current,
@@ -129,8 +131,8 @@ export function ClockReplay({ input, overlay }: { input: ClockInput; overlay: Re
                 disabled={!canPlay}
                 onClick={() => setPlayback((current) => ({ ...current, speed: value }))}
                 className={cn(
-                  "min-h-10 min-w-12 rounded-full px-3 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-150 disabled:opacity-60",
-                  speed === value ? "bg-lake text-on-primary" : "text-ink enabled:hover:bg-lake-soft",
+                  "min-h-control-small min-w-control rounded-full px-3 text-sm font-semibold motion-safe:transition-colors motion-safe:duration-150 disabled:cursor-not-allowed disabled:bg-sage disabled:text-ink-muted",
+                  speed === value ? "bg-lake text-on-primary enabled:hover:bg-ink" : "text-ink enabled:hover:bg-lake-soft",
                 )}
               >
                 {value}×
@@ -169,7 +171,10 @@ export function ClockReplay({ input, overlay }: { input: ClockInput; overlay: Re
             }
             event.preventDefault();
           }}
-          className={cn("relative h-8 w-full touch-manipulation overflow-hidden rounded-sm bg-sage", seekable && "cursor-pointer")}
+          className={cn(
+            "relative h-control-small w-full touch-manipulation overflow-hidden rounded-sm bg-sage",
+            seekable && "cursor-pointer ring-1 ring-control-line hover:ring-lake",
+          )}
         >
           {segments}
           <span aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-ink" style={{ left: `${progress}%`, transform: `translateX(${-progress}%)` }} />
