@@ -30,7 +30,7 @@ export function AboutFields({ form, onChange, errors }: Props) {
         placeholder={`${MIN_BIRTH_YEAR}–${MAX_BIRTH_YEAR}`}
         className="max-w-48"
         value={form.birth_year}
-        onChange={(e) => set("birth_year", e.target.value.replace(/\D/g, ""))}
+        onChange={(e) => set("birth_year", e.target.value)}
         error={errors.birth_year && t(errors.birth_year)}
       />
       <ChoiceCards
