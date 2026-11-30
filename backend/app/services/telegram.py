@@ -31,7 +31,7 @@ class LogTelegramSender:
     """`TELEGRAM_MODE=off`: сообщение пишется в лог вместо отправки."""
 
     async def send_message(self, chat_id: int, text: str) -> None:
-        logger.info("TELEGRAM_OFF chat_id=%s text=%s", chat_id, text)
+        logger.info("TELEGRAM_OFF %s", text)
 
 
 def create_sender(settings: Settings) -> TelegramSender:
@@ -60,32 +60,31 @@ async def deliver(session: AsyncSession, sender: TelegramSender, messages: list[
     """
     sent_total = 0
     for message in messages:
-        recipient = await session.get(CareRecipient, message.recipient_id)
-        if recipient is None:
-            continue
         chats = await session.execute(
-            select(TelegramLink.chat_id, Profile.locale)
+            select(TelegramLink.chat_id, Profile.locale, CareRecipient.display_name)
             .join(CareCircleMember, CareCircleMember.user_id == TelegramLink.user_id)
+            .join(CareRecipient, CareRecipient.id == CareCircleMember.recipient_id)
             .outerjoin(Profile, Profile.id == TelegramLink.user_id)
             .where(CareCircleMember.recipient_id == message.recipient_id)
             .order_by(TelegramLink.chat_id)
         )
+        # Возвращаем соединение в пул до сетевых вызовов.
+        recipients = chats.tuples().all()
+        await session.commit()
         sent = 0
-        for chat_id, locale in chats.tuples():
+        for chat_id, locale, name in recipients:
             lang: Lang = locale if locale in LANGS else "ru"
-            text = render(lang, message.template, name=recipient.display_name, params=message.params)
+            text = render(lang, message.template, name=name, params=message.params)
             try:
                 await sender.send_message(chat_id, text)
             except Exception:  # сбой одного чата не должен остановить остальные
-                logger.warning(
-                    "TELEGRAM_SEND_FAILED recipient_id=%s template=%s", message.recipient_id, message.template
-                )
+                logger.warning("TELEGRAM_SEND_FAILED template=%s", message.template)
                 continue
             sent += 1
         if sent and message.alert_id is not None:
             await session.execute(
                 update(Alert).where(Alert.id == message.alert_id).values(telegram_sent_at=datetime.now(UTC))
             )
+            await session.commit()
         sent_total += sent
-    await session.commit()
     return sent_total

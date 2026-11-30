@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -84,6 +85,7 @@ def test_clock_drop_not_strong_with_low_or_unknown_education() -> None:
     facts = Facts(alerts=(alert("clock_drop", 4),))
     assert run(facts, education_years=4).level == "discuss"
     assert run(facts, education_years=None).level == "discuss"
+    assert run(facts, education_years=5).level == "visit"
 
 
 def test_supervised_has_no_tests_source() -> None:
@@ -105,6 +107,7 @@ def test_windows_60_30_14_days() -> None:
 def test_daily_life_reasons() -> None:
     assert run(Facts(medication=(79, 100))).sources["daily_life"].reasons[0].params == {"percent": 79}
     assert run(Facts(medication=(80, 100))).level == "watch"
+    assert run(Facts(medication=(79, 99))).sources["daily_life"].reasons[0].params == {"percent": 79.8}
     assert run(Facts(medication=(0, 0))).level == "watch"  # нет напоминаний — нет данных
     # 23:30 и 12:00 по Бишкеку (UTC+6)
     night = AlertFact("geofence_exit", "warning", datetime(2026, 11, 29, 17, 30, tzinfo=UTC))
@@ -115,6 +118,15 @@ def test_daily_life_reasons() -> None:
     falls = Facts(alerts=phone, journal=journal("fall", 20))
     assert run(falls).sources["daily_life"].reasons[0].params == {"count": 2}
     assert run(Facts(journal=journal("fall", 20))).level == "watch"
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "warn"), [(21, 59, False), (22, 0, True), (5, 59, True), (6, 0, False)]
+)
+def test_night_boundary_in_recipient_timezone(hour: int, minute: int, warn: bool) -> None:
+    at = datetime(2026, 11, 29, hour, minute, tzinfo=ZoneInfo(TZ)).astimezone(UTC)
+    facts = Facts(alerts=(AlertFact("geofence_exit", "warning", at),))
+    assert (run(facts).sources["daily_life"].status == "warn") is warn
 
 
 def test_mood_source() -> None:
@@ -128,6 +140,8 @@ def test_mood_source() -> None:
 def test_invalid_iqcode_and_old_flags_ignored() -> None:
     assert run(Facts(questionnaires=(iq(3, 4.0, "iqcode_threshold", valid=False),))).level == "watch"
     assert run(Facts(questionnaires=(iq(61, 4.0, "iqcode_threshold"),))).level == "watch"
+    assert run(Facts(questionnaires=(iq(60, 3.31),))).level == "visit"
+    assert run(Facts(questionnaires=(iq(60, 3.30),))).level == "watch"
 
 
 def test_acute_change_in_72_hours_is_urgent_until_resolved() -> None:
@@ -135,3 +149,11 @@ def test_acute_change_in_72_hours_is_urgent_until_resolved() -> None:
     assert run(Facts(alerts=(alert("acute_change", 3.1, "critical"),))).level == "watch"
     resolved = Facts(alerts=(alert("acute_change", 1, "critical", resolved=True),))
     assert run(resolved).level == "watch"
+
+
+def test_urgency_uses_r4_occurrence_not_alert_creation() -> None:
+    stale = AlertFact("acute_change", "warning", NOW, occurred_at=days(4))
+    boundary = AlertFact("acute_change", "critical", NOW, occurred_at=days(3))
+    assert run(Facts(alerts=(stale,))).level == "watch"
+    result = run(Facts(alerts=(boundary, stale)))
+    assert result.level == "urgent" and result.acute_since == days(3)

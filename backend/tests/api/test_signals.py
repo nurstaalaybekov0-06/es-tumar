@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,9 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from app.api.family import observations as observations_api
+from app.api.family import recipients as recipients_api
+from app.api.family import signals as signals_api
 from app.main import create_app
 from app.ratelimit import limiter
 from tests.api.conftest import client_for
@@ -23,15 +27,19 @@ OWNER = uuid.uuid4()
 MEMBER = uuid.uuid4()
 STRANGER = uuid.uuid4()
 CHATS = {OWNER: 1001, MEMBER: 1002}
+DAILY_SESSION = (
+    "insert into sessions (recipient_id, kind, started_at, support_level, context) "
+    "values (:r, 'daily', :t, 'independent', '{}') returning id"
+)
 
 
 class FakeTelegram:
     def __init__(self) -> None:
         self.sent: list[tuple[int, str]] = []
-        self.fail = False
+        self.fail_chats: set[int] = set()
 
     async def send_message(self, chat_id: int, text: str) -> None:
-        if self.fail:
+        if chat_id in self.fail_chats:
             raise RuntimeError("network down")
         self.sent.append((chat_id, text))
 
@@ -109,10 +117,10 @@ async def test_level_up_sends_one_message_level_down_none(env) -> None:
     entry = await note(c, rid, "got_lost")
     out = await signals(c, rid)
     assert out["level"] == "discuss"
-    assert out["sources"][1]["reasons"][0]["text"] == "Дневник: заблудился(ась), не мог(ла) найти дорогу"
+    assert out["sources"][1]["reasons"][0]["text"] == "Дневник: трудности с поиском дороги"
     assert sorted(chat for chat, _ in telegram.sent) == [1001, 1002]  # по одному сообщению каждому
     ru = dict(telegram.sent)[1001]
-    assert ru.startswith("🔔 Апа: Обсудите с врачом.") and "заблудился" in ru
+    assert ru.startswith("🔔 Апа: Обсудите с врачом.") and "трудности с поиском дороги" in ru
     assert dict(telegram.sent)[1002].startswith("🔔 Апа: Дарыгер менен талкуулаңыз.")
 
     telegram.sent.clear()
@@ -123,6 +131,17 @@ async def test_level_up_sends_one_message_level_down_none(env) -> None:
     await sql(url, "delete from journal_entries")
     await note(c, rid, "other")  # понижение до «Наблюдаем» — без сообщений
     assert (await signals(c, rid))["level"] == "watch" and telegram.sent == []
+
+
+async def test_concurrent_recalculations_notify_once(env) -> None:
+    c, url, rid, _, telegram = env
+    await asyncio.wait_for(
+        asyncio.gather(*(note(c, rid, "unusual_behavior", user) for user in (OWNER, MEMBER, OWNER, MEMBER))),
+        timeout=10,
+    )
+    assert (await signals(c, rid))["level"] == "visit"
+    assert await sql(url, "select kind from alerts") == [("observation_flag",)]
+    assert [chat for chat, _ in telegram.sent] == [1001, 1002]
 
 
 async def test_visit_from_observations_creates_observation_flag(env) -> None:
@@ -142,17 +161,30 @@ async def test_visit_from_observations_creates_observation_flag(env) -> None:
     assert dict(telegram.sent)[1001].startswith("📋 Апа: по наблюдениям семьи заметны изменения (опросник")
 
 
+async def test_r4_suppresses_second_notification_for_an_observation_flag(env) -> None:
+    c, url, rid, _, telegram = env
+    await note(c, rid, "got_lost")
+    telegram.sent.clear()
+    await sql(
+        url, "insert into alerts (recipient_id, kind, severity) values (:r, 'decline', 'warning')", r=rid
+    )
+    await note(c, rid, "sudden_confusion")
+    assert (await signals(c, rid))["level"] == "urgent"
+    assert await sql(url, "select kind, telegram_sent_at is not null from alerts order by kind") == [
+        ("acute_change", True),
+        ("decline", False),
+        ("observation_flag", False),
+    ]
+    assert [chat for chat, _ in telegram.sent] == [1001, 1002]
+
+
 async def test_sudden_confusion_is_urgent_and_excludes_window(env) -> None:
     c, url, rid, device, telegram = env
     tz = ZoneInfo("Asia/Bishkek")
     now = datetime.now(UTC)
-    insert = (
-        "insert into sessions (recipient_id, kind, started_at, support_level, context) "
-        "values (:r, 'daily', :t, 'independent', '{}') returning id"
-    )
-    inside = (await sql(url, insert, r=rid, t=now - timedelta(days=1)))[0][0]
-    outside = (await sql(url, insert, r=rid, t=now - timedelta(days=3, hours=1)))[0][0]
-    unwell = (await sql(url, insert, r=rid, t=now - timedelta(hours=5)))[0][0]
+    inside = (await sql(url, DAILY_SESSION, r=rid, t=now - timedelta(days=1)))[0][0]
+    outside = (await sql(url, DAILY_SESSION, r=rid, t=now - timedelta(days=3, hours=1)))[0][0]
+    unwell = (await sql(url, DAILY_SESSION, r=rid, t=now - timedelta(hours=5)))[0][0]
     await sql(
         url,
         "update sessions set excluded_from_index = true, excluded_reason = 'unwell' where id = :s",
@@ -187,17 +219,114 @@ async def test_sudden_confusion_is_urgent_and_excludes_window(env) -> None:
     assert future == [("acute",)]
 
 
-async def test_old_event_anchors_window_to_occurrence(env) -> None:
-    c, url, rid, _, _ = env
-    when = datetime.now(UTC) - timedelta(days=20)
+@pytest.mark.parametrize("age, level, severity", [(2, "urgent", "critical"), (4, "watch", "warning")])
+async def test_backdated_r4_uses_occurrence(env, age: int, level: str, severity: str) -> None:
+    c, url, rid, device, telegram = env
+    when = datetime.now(UTC) - timedelta(days=age)
+    day = when.astimezone(ZoneInfo("Asia/Bishkek")).date()
+    inside = (await sql(url, DAILY_SESSION, r=rid, t=when - timedelta(days=2)))[0][0]
+    outside = (await sql(url, DAILY_SESSION, r=rid, t=when - timedelta(days=3)))[0][0]
     await note(c, rid, "sudden_confusion", occurred_at=when.isoformat())
-    window = await sql(url, "select acute_window_until from care_recipients where id = :r", r=rid)
-    assert window == [(when.astimezone(ZoneInfo("Asia/Bishkek")).date() + timedelta(days=14),)]
+    out = await signals(c, rid)
+    assert out["level"] == level
+    assert out["acute_window_until"] == (day + timedelta(days=14)).isoformat()
+    if level == "urgent":
+        assert datetime.fromisoformat(out["acute_since"]) == when
+        assert [chat for chat, _ in telegram.sent] == [1001, 1002]
+    else:
+        assert out["acute_since"] is None and telegram.sent == []
+    alerts = await sql(
+        url, "select kind, severity, payload->>'stale', telegram_sent_at is not null from alerts"
+    )
+    assert alerts == [("acute_change", severity, "true" if age == 4 else None, age == 2)]
+    rows = dict(await sql(url, "select id, excluded_reason from sessions"))
+    assert rows[inside] == "acute" and rows[outside] is None
+    started = await c.post("/api/device/sessions", headers=device, json={"kind": "daily", "context": {}})
+    assert started.status_code == 201 and started.json()["excluded_reason"] == "acute"
+
+
+async def test_expired_r4_uses_local_midnights_across_dst_and_refreshes_later_snapshots(
+    env, monkeypatch
+) -> None:
+    c, url, rid, device, telegram = env
+    tz = ZoneInfo("Europe/Berlin")
+    # Переход на летнее время (UTC+1 → UTC+2) находится внутри окна.
+    when = datetime(2026, 3, 28, 23, 30, tzinfo=tz)
+    clock_now = datetime(2026, 4, 17, 12, tzinfo=UTC)
+
+    class JournalClock(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return clock_now.astimezone(tz)
+
+    monkeypatch.setattr(observations_api, "datetime", JournalClock)
+    patch = await c.patch(f"/api/recipients/{rid}", headers=auth_header(OWNER), json={"timezone": tz.key})
+    assert patch.status_code == 200
+    start = datetime(2026, 3, 26, tzinfo=tz)
+    end = datetime(2026, 4, 12, tzinfo=tz)
+    times = (
+        start - timedelta(microseconds=1),
+        start,
+        end - timedelta(microseconds=1),
+        end,
+    )
+    ids = [(await sql(url, DAILY_SESSION, r=rid, t=moment))[0][0] for moment in times]
+    later = end.date() + timedelta(days=1)
+    await sql(
+        url,
+        "insert into index_snapshots (recipient_id, day, value, domains, metrics_used, baseline_ready) "
+        "values (:r, :d, 100, '{}', '{}', true)",
+        r=rid,
+        d=later,
+    )
+    await note(c, rid, "sudden_confusion", occurred_at=when.isoformat())
+
+    rows = dict(await sql(url, "select id, excluded_reason from sessions"))
+    assert [rows[sid] for sid in ids] == [None, "acute", "acute", None]
+    assert await sql(url, "select value from index_snapshots where day = :d", d=later) == [(None,)]
+    assert await sql(url, "select acute_window_until from care_recipients") == [(None,)]
+    assert await sql(url, "select severity, payload->>'stale' from alerts") == [("warning", "true")]
+    assert telegram.sent == []
+    started = await c.post("/api/device/sessions", headers=device, json={"kind": "daily", "context": {}})
+    assert started.status_code == 201 and started.json()["excluded_reason"] is None
+
+
+async def test_urgency_expires_72_hours_after_event_without_waiting_for_a_write(env, monkeypatch) -> None:
+    c, _, rid, _, telegram = env
+    when = datetime.now(UTC) - timedelta(days=2)
+    await note(c, rid, "got_lost")
+    await note(c, rid, "sudden_confusion", occurred_at=when.isoformat())
+    assert (await signals(c, rid))["level"] == "urgent"
+    telegram.sent.clear()
+
+    class SignalsClock(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return (when + timedelta(hours=72, microseconds=1)).astimezone(tz)
+
+    monkeypatch.setattr(signals_api, "datetime", SignalsClock)
+    monkeypatch.setattr(recipients_api, "datetime", SignalsClock)
+    out = await signals(c, rid)
+    assert out["level"] == "discuss" and out["acute_since"] is None
+    assert out["acute_window_until"] is not None and telegram.sent == []
+    headers = auth_header(MEMBER)
+    detail = await c.get(f"/api/recipients/{rid}", headers=headers)
+    listed = await c.get("/api/recipients", headers=headers)
+    assert detail.json()["signal_level"] == listed.json()[0]["signal_level"] == "discuss"
 
 
 async def test_resolve_closes_window_without_message(env) -> None:
     c, url, rid, device, telegram = env
-    await note(c, rid, "sudden_confusion")
+    before = datetime.now(UTC) - timedelta(days=2)
+    await note(c, rid, "sudden_confusion", occurred_at=before.isoformat())
+    first = (await signals(c, rid))["acute_window_until"]
+    await note(c, rid, "sudden_confusion", MEMBER)
+    assert (await signals(c, rid))["acute_window_until"] > first
+    assert await sql(url, "select severity from alerts where kind = 'acute_change'") == [
+        ("critical",),
+        ("critical",),
+    ]
+    assert [chat for chat, _ in telegram.sent] == [1001, 1002, 1001, 1002]
     telegram.sent.clear()
     resp = await c.post(f"/api/recipients/{rid}/acute/resolve?lang=ky", headers=auth_header(MEMBER))
     assert resp.status_code == 200, resp.text
@@ -206,7 +335,7 @@ async def test_resolve_closes_window_without_message(env) -> None:
     assert out["acute_window_until"] is None and out["acute_since"] is None
     assert telegram.sent == []
     resolved = await sql(url, "select payload ? 'resolved_at' from alerts where kind = 'acute_change'")
-    assert resolved == [(True,)]
+    assert resolved == [(True,), (True,)]
     started = await c.post("/api/device/sessions", headers=device, json={"kind": "daily", "context": {}})
     reason = await sql(
         url, "select excluded_reason from sessions where id = :s", s=started.json()["session_id"]
@@ -226,6 +355,15 @@ async def test_signals_private_to_circle(env) -> None:
 
 async def test_telegram_failure_does_not_break_request(env) -> None:
     c, url, rid, _, telegram = env
-    telegram.fail = True
+    telegram.fail_chats.update(CHATS.values())
     await note(c, rid, "sudden_confusion")
     assert await sql(url, "select telegram_sent_at from alerts") == [(None,)]
+
+
+async def test_telegram_failure_in_first_chat_preserves_other_delivery(env) -> None:
+    c, url, rid, _, telegram = env
+    telegram.fail_chats.add(CHATS[OWNER])
+    await note(c, rid, "sudden_confusion")
+    assert [chat for chat, _ in telegram.sent] == [CHATS[MEMBER]]
+    assert telegram.sent[0][1].startswith("🚑 Апа: кескин начарлоо белгиленди.")
+    assert await sql(url, "select telegram_sent_at is not null from alerts") == [(True,)]

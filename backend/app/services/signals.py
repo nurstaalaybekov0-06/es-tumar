@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from app.services.observations import config as obs_config
@@ -29,6 +29,8 @@ FALL_MIN = 2  # ≥ 2 падения за 60 дней
 MOOD_WINDOW = timedelta(days=30)
 MOOD_MIN = 3  # `mood_change` ≥ 3 раз за 30 дней
 URGENT_WINDOW = timedelta(hours=72)  # R4 за последние 72 часа → «Срочно сегодня»
+ACUTE_DAYS_BEFORE = 2
+ACUTE_DAYS_AFTER = 14
 CLOCK_DROP_STRONG_MIN_EDUCATION = 5  # `clock_drop` — сильный сигнал при образовании ≥ 5 лет
 
 SOURCES = ("tests", "observations", "daily_life", "mood")
@@ -48,6 +50,7 @@ class AlertFact:
     severity: str
     created_at: datetime
     resolved: bool = False  # для `acute_change`: семья закрыла окно «Состояние вернулось к обычному»
+    occurred_at: datetime | None = None  # момент события R4, если известен
 
 
 @dataclass(frozen=True)
@@ -94,7 +97,7 @@ class SourceResult:
 class SignalResult:
     level: str
     sources: dict[str, SourceResult]
-    acute_since: datetime | None  # время последней тревоги R4 (если уровень urgent)
+    acute_since: datetime | None  # время последнего острого события (если уровень urgent)
 
     @property
     def strong(self) -> bool:
@@ -110,6 +113,27 @@ class SignalResult:
             },
             "acute_since": self.acute_since.isoformat() if self.acute_since else None,
         }
+
+
+def routine_level(warning_count: int, strong: bool) -> str:
+    if warning_count >= 2 or strong:
+        return "visit"
+    return "discuss" if warning_count == 1 else "watch"
+
+
+def is_urgent(occurred_at: datetime, now: datetime) -> bool:
+    return occurred_at >= now.astimezone(UTC) - URGENT_WINDOW
+
+
+def stored_level_at(stored: dict, now: datetime, default: str = "watch") -> str:
+    """Учитывает срок срочности между ежедневными пересчётами."""
+    level = stored.get("level", default)
+    acute_since = stored.get("acute_since")
+    if level != "urgent" or (acute_since and is_urgent(datetime.fromisoformat(acute_since), now)):
+        return level
+    sources = stored.get("sources") or {}
+    warnings = [source for source in sources.values() if source["status"] == "warn"]
+    return routine_level(len(warnings), any(r.get("strong") for s in warnings for r in s["reasons"]))
 
 
 # --- расчёт ----------------------------------------------------------------------------------------------
@@ -147,13 +171,20 @@ def _observations(facts: Facts, now: datetime, tz: ZoneInfo) -> list[Reason]:
     recent = [
         q for q in facts.questionnaires if q.created_at >= now - WINDOW and q.kind in ("iqcode16", "iadl8")
     ]
-    for flag in ("iqcode_threshold", "iqcode_rise"):
-        hits = [q for q in recent if q.kind == "iqcode16" and q.valid and flag in q.flags]
+    iqcodes = [q for q in recent if q.kind == "iqcode16" and q.valid]
+    iqcode_signals = (
+        (
+            "iqcode_threshold",
+            True,
+            [q for q in iqcodes if q.score is not None and q.score >= obs_config.IQCODE_THRESHOLD],
+        ),
+        ("iqcode_rise", False, [q for q in iqcodes if "iqcode_rise" in q.flags]),
+    )
+    for code, strong, hits in iqcode_signals:
         if hits:
             last = max(hits, key=lambda q: q.created_at)
-            strong = flag == "iqcode_threshold"
             params = {"score": round(last.score or 0, 2)}
-            reasons.append(Reason(flag, _day(last.created_at, tz), strong, params))
+            reasons.append(Reason(code, _day(last.created_at, tz), strong, params))
     lost: dict[str, datetime] = {}
     for q in recent:
         for flag in q.flags if q.kind == "iadl8" else ():
@@ -183,7 +214,7 @@ def _daily_life(facts: Facts, now: datetime, tz: ZoneInfo) -> list[Reason]:
     reasons = []
     confirmed, total = facts.medication
     if total > 0 and confirmed / total < MEDICATION_MIN_ADHERENCE:
-        percent = round(100 * confirmed / total)
+        percent = round(100 * confirmed / total, 2)
         reasons.append(Reason("medication_adherence", _day(now, tz), False, {"percent": percent}))
     recent = [a for a in facts.alerts if a.created_at >= now - WINDOW]
     night = [a.created_at for a in recent if a.kind == "geofence_exit" and _is_night(a.created_at, tz)]
@@ -243,18 +274,11 @@ def evaluate(
         sources[key] = SourceResult("warn" if reasons else "ok", reasons)
 
     acute = [
-        a.created_at
+        a.occurred_at or a.created_at
         for a in facts.alerts
-        if a.kind == "acute_change" and not a.resolved and a.created_at >= now - URGENT_WINDOW
+        if a.kind == "acute_change" and not a.resolved and is_urgent(a.occurred_at or a.created_at, now)
     ]
-    warn = [k for k, s in sources.items() if s.status == "warn"]
+    warning_count = sum(s.status == "warn" for s in sources.values())
     strong = any(r.strong for s in sources.values() for r in s.reasons)
-    if acute:
-        level = "urgent"
-    elif len(warn) >= 2 or strong:
-        level = "visit"
-    elif len(warn) == 1:
-        level = "discuss"
-    else:
-        level = "watch"
+    level = "urgent" if acute else routine_level(warning_count, strong)
     return SignalResult(level=level, sources=sources, acute_since=max(acute) if acute else None)

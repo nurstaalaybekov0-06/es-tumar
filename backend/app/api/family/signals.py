@@ -14,15 +14,19 @@ from app.i18n.findings import Lang
 from app.models import CareRecipient
 from app.schemas.signals import SignalReasonOut, SignalSourceOut, SignalsOut
 from app.services import signal_store
-from app.services.acute import resolve_acute
-from app.services.signals import SOURCES
+from app.services.acute import active_window_until, resolve_acute
+from app.services.sessions import local_day
+from app.services.signals import SOURCES, stored_level_at
 from app.services.telegram import deliver
 
 router = APIRouter(prefix="/recipients/{rid}", tags=["signals"])
 
 
-def signals_view(recipient: CareRecipient, stored: dict, lang: Lang) -> SignalsOut:
-    level = stored.get("level", "watch")
+def signals_view(
+    recipient: CareRecipient, stored: dict, lang: Lang, now: datetime | None = None
+) -> SignalsOut:
+    now = now if now is not None else datetime.now(UTC)
+    level = stored_level_at(stored, now)
     title, text = texts.LEVELS[lang][level]
     sources = []
     for key in SOURCES:
@@ -47,8 +51,10 @@ def signals_view(recipient: CareRecipient, stored: dict, lang: Lang) -> SignalsO
         text=text,
         computed_at=datetime.fromisoformat(computed) if computed else None,
         sources=sources,
-        acute_since=datetime.fromisoformat(acute) if acute else None,
-        acute_window_until=recipient.acute_window_until,
+        acute_since=datetime.fromisoformat(acute) if level == "urgent" and acute else None,
+        acute_window_until=active_window_until(
+            recipient.acute_window_until, local_day(now, recipient.timezone)
+        ),
     )
 
 
@@ -70,13 +76,13 @@ async def acute_resolve(
     rid: uuid.UUID, member: Member, request: Request, session: Session, lang: Lang = "ru"
 ) -> SignalsOut:
     """«Состояние вернулось к обычному» — досрочно закрыть окно острого состояния (любой участник круга)."""
-    recipient = await session.get(CareRecipient, rid, with_for_update=True)
+    recipient = await session.get(CareRecipient, rid, with_for_update={"key_share": True})
     if recipient is None:
         raise not_found()
     now = datetime.now(UTC)
     await resolve_acute(session, recipient, now)
     messages = await signal_store.refresh_signals(session, rid, now)
-    view = signals_view(recipient, recipient.signals, lang)
+    view = signals_view(recipient, recipient.signals, lang, now)
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
     return view
