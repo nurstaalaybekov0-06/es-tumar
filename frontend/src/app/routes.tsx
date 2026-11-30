@@ -5,6 +5,7 @@ import { Landing } from "@/public/Landing";
 import { Privacy } from "@/public/Privacy";
 
 import { NotFound } from "./NotFound";
+import { GuestTestPage } from "./pages";
 import { Placeholder } from "./Placeholder";
 import { RootLayout } from "./RootLayout";
 
@@ -20,8 +21,11 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", loader: homeLoader, element: <Landing /> },
       { path: "/privacy", element: <Privacy /> },
-      // Разделы следующих фаз: /test — 1.9, /auth/* и /family/* — 2.5, /app/* — 2.7.
-      { path: "/test", element: <Placeholder /> },
+      // Разделы следующих фаз: /auth/* и /family/* — 2.5, /app/* — 2.7.
+      {
+        path: "/test",
+        element: <GuestTestPage />,
+      },
       { path: "/auth/*", element: <Placeholder /> },
       { path: "/app/*", element: <Placeholder /> },
       { path: "/family/*", element: <Placeholder /> },

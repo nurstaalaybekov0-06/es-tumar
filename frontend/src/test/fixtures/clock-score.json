@@ -1,0 +1,328 @@
+{
+ "total": 8,
+ "max": 10,
+ "contour": {
+  "score": 2,
+  "max": 2
+ },
+ "numbers": {
+  "score": 2,
+  "max": 4
+ },
+ "hands": {
+  "score": 4,
+  "max": 4
+ },
+ "level": "attention",
+ "level_text": "Есть небольшие неточности. Стоит повторить тест через месяц",
+ "education_note": "Результат зависит от образования",
+ "findings": [
+  {
+   "code": "CONTOUR_OK",
+   "severity": "ok",
+   "params": {},
+   "text": "Круг циферблата нарисован хорошо"
+  },
+  {
+   "code": "NUMBERS_MISSING",
+   "severity": "major",
+   "params": {
+    "numbers": [
+     4,
+     9
+    ]
+   },
+   "text": "Не хватает цифр 4 и 9"
+  },
+  {
+   "code": "HANDS_OK",
+   "severity": "ok",
+   "params": {},
+   "text": "Стрелки показывают 11:10"
+  }
+ ],
+ "process": {
+  "total_time_s": 36.93,
+  "contour_time_s": 5.29,
+  "numbers_time_s": 23.15,
+  "hands_time_s": 8.28,
+  "latency_contour_s": 1.5,
+  "latency_numbers_s": 1.2,
+  "latency_hands_s": 4.0,
+  "ink_time_s": 7.82,
+  "think_time_s": 17.27,
+  "think_ratio": 0.688,
+  "long_pauses": 0,
+  "undo_count": 1,
+  "clear_count": 0,
+  "stroke_count": 18,
+  "anchoring": true,
+  "digit_order": [
+   1,
+   2,
+   3,
+   5,
+   6,
+   7,
+   8,
+   10,
+   11,
+   12
+  ],
+  "mean_speed": 1.443
+ },
+ "detected": {
+  "circle": {
+   "cx": 180.0,
+   "cy": 180.1,
+   "r": 140.0,
+   "coverage": 1.0,
+   "roundness_err": 0.003,
+   "fitted": true
+  },
+  "numbers": [
+   {
+    "n": 1,
+    "cx": 237.4,
+    "cy": 80.4,
+    "bbox": [
+     235.3,
+     70.8,
+     239.5,
+     90.0
+    ],
+    "conf": 0.99,
+    "angle_err": -0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 2,
+    "cx": 279.7,
+    "cy": 123.0,
+    "bbox": [
+     275.1,
+     113.1,
+     284.4,
+     133.0
+    ],
+    "conf": 0.99,
+    "angle_err": 0.2,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 3,
+    "cx": 294.8,
+    "cy": 180.2,
+    "bbox": [
+     290.1,
+     170.4,
+     299.5,
+     190.1
+    ],
+    "conf": 0.99,
+    "angle_err": 0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 5,
+    "cx": 237.5,
+    "cy": 279.2,
+    "bbox": [
+     232.8,
+     269.2,
+     242.1,
+     289.3
+    ],
+    "conf": 0.99,
+    "angle_err": -0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 6,
+    "cx": 179.7,
+    "cy": 294.6,
+    "bbox": [
+     175.9,
+     286.0,
+     183.5,
+     303.1
+    ],
+    "conf": 0.99,
+    "angle_err": 0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 7,
+    "cx": 122.3,
+    "cy": 279.1,
+    "bbox": [
+     117.3,
+     268.9,
+     127.4,
+     289.2
+    ],
+    "conf": 0.99,
+    "angle_err": 0.2,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 8,
+    "cx": 80.5,
+    "cy": 237.7,
+    "bbox": [
+     76.5,
+     228.4,
+     84.5,
+     247.0
+    ],
+    "conf": 0.99,
+    "angle_err": -0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 10,
+    "cx": 80.6,
+    "cy": 122.7,
+    "bbox": [
+     71.1,
+     112.7,
+     90.0,
+     132.7
+    ],
+    "conf": 0.99,
+    "angle_err": -0.0,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 11,
+    "cx": 122.9,
+    "cy": 80.8,
+    "bbox": [
+     117.0,
+     70.4,
+     128.8,
+     91.2
+    ],
+    "conf": 0.99,
+    "angle_err": 0.1,
+    "status": "ok",
+    "decoded_with_context": false
+   },
+   {
+    "n": 12,
+    "cx": 180.0,
+    "cy": 65.3,
+    "bbox": [
+     170.8,
+     55.3,
+     189.2,
+     75.4
+    ],
+    "conf": 0.99,
+    "angle_err": 0.0,
+    "status": "ok",
+    "decoded_with_context": false
+   }
+  ],
+  "missing": [
+   4,
+   9
+  ],
+  "unrecognized": [],
+  "expected_positions": [
+   {
+    "n": 1,
+    "x": 237.4,
+    "y": 80.6
+   },
+   {
+    "n": 2,
+    "x": 279.4,
+    "y": 122.7
+   },
+   {
+    "n": 3,
+    "x": 294.8,
+    "y": 180.1
+   },
+   {
+    "n": 4,
+    "x": 279.4,
+    "y": 237.5
+   },
+   {
+    "n": 5,
+    "x": 237.4,
+    "y": 279.5
+   },
+   {
+    "n": 6,
+    "x": 180.0,
+    "y": 294.9
+   },
+   {
+    "n": 7,
+    "x": 122.6,
+    "y": 279.5
+   },
+   {
+    "n": 8,
+    "x": 80.6,
+    "y": 237.5
+   },
+   {
+    "n": 9,
+    "x": 65.2,
+    "y": 180.1
+   },
+   {
+    "n": 10,
+    "x": 80.6,
+    "y": 122.7
+   },
+   {
+    "n": 11,
+    "x": 122.6,
+    "y": 80.6
+   },
+   {
+    "n": 12,
+    "x": 180.0,
+    "y": 65.3
+   }
+  ],
+  "hands": [
+   {
+    "type": "hour",
+    "x1": 180.0,
+    "y1": 180.1,
+    "x2": 151.1,
+    "y2": 116.5,
+    "angle": 335.6,
+    "target": 335.0,
+    "status": "ok",
+    "length_r": 0.499
+   },
+   {
+    "type": "minute",
+    "x1": 180.0,
+    "y1": 180.1,
+    "x2": 271.0,
+    "y2": 127.5,
+    "angle": 60.0,
+    "target": 60.0,
+    "status": "ok",
+    "length_r": 0.751
+   }
+  ]
+ },
+ "model_version": "clock-rules-1.0+label-hint"
+}
