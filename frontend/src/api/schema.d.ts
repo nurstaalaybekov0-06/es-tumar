@@ -313,6 +313,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/device/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Session */
+        post: operations["start_session_api_device_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/sessions/{session_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Session */
+        post: operations["finish_session_api_device_sessions__session_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/games": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Game
+         * @description Результат игры; в индекс идёт только первая попытка игры за местный день (ТЗ 8.4).
+         */
+        post: operations["save_game_api_device_games_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/clock-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Clock Test
+         * @description Тест часов в ежемесячной проверке: оценка с учётом образования и сохранение (ТЗ 8.1.8, 10.6).
+         */
+        post: operations["save_clock_test_api_device_clock_tests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Session */
+        patch: operations["patch_session_api_sessions__session_id__patch"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -458,6 +549,22 @@ export interface components {
             /** Decoded With Context */
             decoded_with_context: boolean;
         };
+        /**
+         * DeviceClockTestIn
+         * @description Тело 8.1.3 + `session_id` (ТЗ 10.6).
+         */
+        DeviceClockTestIn: {
+            canvas: components["schemas"]["Canvas"];
+            device?: components["schemas"]["DeviceInfo"] | null;
+            /** Phases */
+            phases: components["schemas"]["PhaseTiming"][];
+            /** Strokes */
+            strokes: components["schemas"]["StrokeIn"][];
+            /** Events */
+            events?: components["schemas"]["EventIn"][];
+            /** Session Id */
+            session_id?: string | null;
+        };
         /** DeviceInfo */
         DeviceInfo: {
             /** Pointer Type */
@@ -580,6 +687,44 @@ export interface components {
             };
             /** Text */
             text: string;
+        };
+        /** GameResultIn */
+        GameResultIn: {
+            /**
+             * Game
+             * @enum {string}
+             */
+            game: "sequence" | "pairs" | "trail" | "recall" | "orientation";
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Client Ts */
+            client_ts?: string | null;
+        };
+        /** GameResultOut */
+        GameResultOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Counts For Index */
+            counts_for_index: boolean;
+            /** Local Day */
+            local_day: string;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -1001,6 +1146,95 @@ export interface components {
              * Format: time
              */
             checkin_deadline?: string;
+        };
+        /**
+         * SessionContext
+         * @description Самочувствие перед сессией (ТЗ 8.22).
+         */
+        SessionContext: {
+            /** Feeling */
+            feeling?: ("good" | "so_so" | "bad") | null;
+            /** Slept Well */
+            slept_well?: boolean | null;
+            /** Glasses */
+            glasses?: boolean | null;
+            /** Hearing Aid */
+            hearing_aid?: boolean | null;
+        };
+        /** SessionFinish */
+        SessionFinish: {
+            /** Steps */
+            steps?: {
+                [key: string]: "done" | "skipped" | "postponed";
+            };
+        };
+        /** SessionOut */
+        SessionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Assisted */
+            assisted: boolean;
+            /** Support Level */
+            support_level: string;
+            /** Context */
+            context: {
+                [key: string]: unknown;
+            };
+            /** Excluded From Index */
+            excluded_from_index: boolean;
+            /** Excluded Reason */
+            excluded_reason: string | null;
+        };
+        /**
+         * SessionPatch
+         * @description Семья исключает сессию из нормы или возвращает её (ТЗ 8.6.2, 10.4).
+         */
+        SessionPatch: {
+            /** Excluded From Index */
+            excluded_from_index: boolean;
+            /** Excluded Reason */
+            excluded_reason?: "manual" | null;
+        };
+        /** SessionStart */
+        SessionStart: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "screening" | "daily";
+            /** @default {} */
+            context: components["schemas"]["SessionContext"];
+            /**
+             * Assisted
+             * @default false
+             */
+            assisted: boolean;
+            /** Client Ts */
+            client_ts?: string | null;
+        };
+        /** SessionStarted */
+        SessionStarted: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /** Excluded From Index */
+            excluded_from_index: boolean;
+            /** Excluded Reason */
+            excluded_reason: ("unwell" | "acute" | "manual") | null;
         };
         /** StrokeIn */
         StrokeIn: {
@@ -1769,6 +2003,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeartbeatOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_session_api_device_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionStarted"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finish_session_api_device_sessions__session_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionFinish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_game_api_device_games_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GameResultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GameResultOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_clock_test_api_device_clock_tests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceClockTestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockScoreResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_session_api_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"];
                 };
             };
             /** @description Ошибка API */
