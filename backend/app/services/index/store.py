@@ -119,7 +119,7 @@ async def save_snapshot(session: AsyncSession, recipient_id: uuid.UUID, snap: Sn
     )
 
 
-async def _save_baselines(session: AsyncSession, recipient: CareRecipient, snap: Snapshot) -> None:
+async def save_baselines(session: AsyncSession, recipient: CareRecipient, snap: Snapshot) -> None:
     await session.execute(
         delete(BaselineRow).where(
             BaselineRow.recipient_id == recipient.id, BaselineRow.metric_key.not_in(snap.baselines)
@@ -166,7 +166,7 @@ async def recompute_day(
         await save_snapshot(session, recipient_id, compute_snapshot(earlier_day, observations))
     snap = compute_snapshot(day, observations)
     await save_snapshot(session, recipient_id, snap)
-    await _save_baselines(session, recipient, snap)
+    await save_baselines(session, recipient, snap)
     return snap
 
 
