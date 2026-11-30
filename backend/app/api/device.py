@@ -6,12 +6,12 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from starlette.types import Receive, Scope, Send
 
 from app.api.deps import CurrentDevice, Session
-from app.errors import AppError
-from app.middleware import BodySizeLimitRoute
+from app.errors import AppError, ErrorResponse
+from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
@@ -19,6 +19,7 @@ from app.security import hash_token, new_token
 
 MORNING_START = time(5, 0)  # утренняя отметка считается с 05:00 местного (ТЗ 8.19)
 USER_AGENT_MAX = 300
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 class PairRoute(BodySizeLimitRoute):
@@ -35,38 +36,72 @@ pair_router = APIRouter(prefix="/device", tags=["device"], route_class=PairRoute
 router = APIRouter(prefix="/device", tags=["device"])
 
 
-@pair_router.post("/pair", response_model=PairOut)
-async def pair(body: PairIn, request: Request, session: Session) -> PairOut:
+def _invalid_pairing_code() -> AppError:
+    return AppError(400, "PAIRING_CODE_INVALID", "The code is wrong or expired. Ask for a new code")
+
+
+@pair_router.post(
+    "/pair",
+    max_body_size=MAX_JSON_BODY,
+    response_model=PairOut,
+    responses={
+        400: {"model": ErrorResponse, "description": "Недействительный код привязки"},
+        413: {"model": ErrorResponse, "description": "Тело запроса больше 1 МБ"},
+        429: {
+            "model": ErrorResponse,
+            "description": "Больше 5 попыток за 10 минут с одного IP",
+            "headers": {
+                "Retry-After": {
+                    "description": "Секунды до освобождения квоты",
+                    "schema": {"type": "integer", "minimum": 1},
+                }
+            },
+        },
+    },
+)
+async def pair(body: PairIn, request: Request, response: Response, session: Session) -> PairOut:
     """Код одноразовый: занимаем его атомарно; просроченный, использованный и неизвестный неотличимы."""
+    # Удаление подопечного блокирует родительскую запись раньше его кодов и устройств.
+    candidate = (
+        await session.execute(
+            select(PairingCode.id, CareRecipient.id, CareRecipient.display_name, CareRecipient.locale)
+            .select_from(PairingCode)
+            .join(CareRecipient)
+            .where(
+                PairingCode.code == body.code,
+                PairingCode.used_at.is_(None),
+                PairingCode.expires_at > datetime.now(UTC),
+            )
+            .with_for_update(read=True, key_share=True, of=CareRecipient)
+        )
+    ).one_or_none()
+    if candidate is None:
+        raise _invalid_pairing_code()
+    code_id, recipient_id, display_name, locale = candidate
     now = datetime.now(UTC)
-    claimed = await session.execute(
+    expires_at = await session.scalar(
         update(PairingCode)
-        .where(PairingCode.code == body.code, PairingCode.used_at.is_(None), PairingCode.expires_at > now)
+        .where(PairingCode.id == code_id, PairingCode.used_at.is_(None), PairingCode.expires_at > now)
         .values(used_at=now)
-        .returning(PairingCode.recipient_id)
+        .returning(PairingCode.expires_at)
     )
-    recipient_id = claimed.scalar_one_or_none()
-    if recipient_id is None:
-        await session.rollback()
-        raise AppError(400, "PAIRING_CODE_INVALID", "The code is wrong or expired. Ask for a new code")
-    recipient = await session.get(CareRecipient, recipient_id)
-    if recipient is None:
-        await session.rollback()
-        raise AppError(400, "PAIRING_CODE_INVALID", "The code is wrong or expired. Ask for a new code")
+    # UPDATE может ждать блокировку кода. Незавершённая транзакция откатится при выходе из сессии.
+    if expires_at is None or expires_at <= datetime.now(UTC):
+        raise _invalid_pairing_code()
     token = new_token()
-    user_agent = (request.headers.get("user-agent") or "")[:USER_AGENT_MAX] or None
+    user_agent = request.headers.get("user-agent", "").replace("\x00", "")[:USER_AGENT_MAX] or None
     session.add(
         Device(
             recipient_id=recipient_id, token_hash=hash_token(token), label=body.label, user_agent=user_agent
         )
     )
-    await session.commit()
-    return PairOut(
+    result = PairOut(
         device_token=token,
-        recipient=PairedRecipient(
-            id=recipient.id, display_name=recipient.display_name, locale=recipient.locale
-        ),  # type: ignore[arg-type]
+        recipient=PairedRecipient(id=recipient_id, display_name=display_name, locale=locale),
     )
+    await session.commit()
+    response.headers.update(NO_STORE)
+    return result
 
 
 def _checked_in_today(recipient: CareRecipient, now: datetime) -> bool:
@@ -77,21 +112,26 @@ def _checked_in_today(recipient: CareRecipient, now: datetime) -> bool:
     morning = datetime.combine(local_now.date(), MORNING_START, tzinfo=tz)
     if local_now < morning:
         morning -= timedelta(days=1)
-    return recipient.last_checkin_at >= morning
+    return morning <= recipient.last_checkin_at <= now
+
+
+def _device_unauthorized() -> AppError:
+    return AppError(
+        401, "DEVICE_UNAUTHORIZED", "Authentication required", headers={"WWW-Authenticate": "APIKey"}
+    )
 
 
 async def _recipient(session: Session, device: CurrentDevice) -> CareRecipient:
     recipient = await session.get(CareRecipient, device.recipient_id)
     if recipient is None:
-        raise AppError(
-            401, "DEVICE_UNAUTHORIZED", "Authentication required", headers={"WWW-Authenticate": "Bearer"}
-        )
+        raise _device_unauthorized()
     return recipient
 
 
 @router.get("/me", response_model=DeviceMe)
-async def device_me(device: CurrentDevice, session: Session) -> DeviceMe:
+async def device_me(device: CurrentDevice, session: Session, response: Response) -> DeviceMe:
     r = await _recipient(session, device)
+    response.headers.update(NO_STORE)
     return DeviceMe(
         id=r.id,
         display_name=r.display_name,
@@ -116,10 +156,12 @@ async def device_me(device: CurrentDevice, session: Session) -> DeviceMe:
 @router.post("/consent", status_code=204, response_class=Response)
 async def device_consent(device: CurrentDevice, session: Session) -> Response:
     """Согласие самого пожилого при первом запуске (ТЗ 4.3, п. 6)."""
-    r = await _recipient(session, device)
-    if r.device_consent_at is None:
-        r.device_consent_at = datetime.now(UTC)
-        await session.commit()
+    await session.execute(
+        update(CareRecipient)
+        .where(CareRecipient.id == device.recipient_id, CareRecipient.device_consent_at.is_(None))
+        .values(device_consent_at=datetime.now(UTC))
+    )
+    await session.commit()
     return Response(status_code=204)
 
 
@@ -129,8 +171,21 @@ async def heartbeat(body: HeartbeatIn, device: CurrentDevice, session: Session) 
     now = datetime.now(UTC)
     if (body.lat is None) != (body.lng is None):
         raise AppError(422, "VALIDATION_ERROR", "lat and lng must be set together")
-    r = await _recipient(session, device)
-    r.last_seen_at = now
-    await session.execute(update(Device).where(Device.id == device.device_id).values(last_seen_at=now))
+    geofence_state = await session.scalar(
+        update(CareRecipient)
+        .where(CareRecipient.id == device.recipient_id)
+        .values(last_seen_at=func.greatest(CareRecipient.last_seen_at, now))
+        .returning(CareRecipient.geofence_state)
+    )
+    if geofence_state is None:
+        raise _device_unauthorized()
+    device_id = await session.scalar(
+        update(Device)
+        .where(Device.id == device.device_id, Device.revoked_at.is_(None))
+        .values(last_seen_at=func.greatest(Device.last_seen_at, now))
+        .returning(Device.id)
+    )
+    if device_id is None:
+        raise _device_unauthorized()
     await session.commit()
-    return HeartbeatOut(geofence_state=r.geofence_state)  # type: ignore[arg-type]
+    return HeartbeatOut(geofence_state=geofence_state)

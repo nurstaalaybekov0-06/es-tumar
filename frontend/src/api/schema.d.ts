@@ -1653,6 +1653,35 @@ export interface operations {
                     "application/json": components["schemas"]["PairOut"];
                 };
             };
+            /** @description Недействительный код привязки */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Тело запроса больше 1 МБ */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Больше 5 попыток за 10 минут с одного IP */
+            429: {
+                headers: {
+                    /** @description Секунды до освобождения квоты */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Ошибка API */
             default: {
                 headers: {

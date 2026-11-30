@@ -7,12 +7,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import CurrentUser, Member, Session
 from app.errors import AppError, not_found
-from app.models import Device, PairingCode
+from app.models import CareRecipient, Device, PairingCode
 from app.schemas.devices import DeviceOut, PairingCodeOut
 
 router = APIRouter(prefix="/recipients/{rid}", tags=["devices"])
@@ -27,24 +27,31 @@ def _random_code() -> str:
 
 @router.post("/pairing-code", response_model=PairingCodeOut, status_code=201)
 async def create_pairing_code(
-    rid: uuid.UUID, member: Member, user: CurrentUser, request: Request, session: Session
+    rid: uuid.UUID, member: Member, user: CurrentUser, request: Request, response: Response, session: Session
 ) -> PairingCodeOut:
     """6-значный одноразовый код + ссылка для QR (`/app/pair?code=…`)."""
-    now = datetime.now(UTC)
-    # Просроченные неиспользованные коды удаляем перед вставкой: не занимают уникальный индекс (ТЗ 9).
-    await session.execute(
-        delete(PairingCode).where(PairingCode.used_at.is_(None), PairingCode.expires_at <= now)
+    # Сохраняем порядок блокировок при одновременном удалении подопечного.
+    recipient_id = await session.scalar(
+        select(CareRecipient.id).where(CareRecipient.id == rid).with_for_update(read=True, key_share=True)
     )
-    await session.commit()
-    expires_at = now + PAIRING_CODE_TTL
+    if recipient_id is None:
+        raise not_found()
+    unused = PairingCode.used_at.is_(None)
+    # Просроченные неиспользованные коды удаляем перед вставкой: не занимают уникальный индекс (ТЗ 9).
+    await session.execute(delete(PairingCode).where(unused, PairingCode.expires_at <= datetime.now(UTC)))
     for _ in range(PAIRING_CODE_ATTEMPTS):
         code = _random_code()
-        session.add(PairingCode(recipient_id=rid, code=code, created_by=user.id, expires_at=expires_at))
-        try:
-            await session.commit()
-        except IntegrityError:  # совпал с активным кодом — генерируем заново
-            await session.rollback()
+        expires_at = datetime.now(UTC) + PAIRING_CODE_TTL
+        inserted = await session.scalar(
+            insert(PairingCode)
+            .values(recipient_id=rid, code=code, created_by=user.id, expires_at=expires_at)
+            .on_conflict_do_nothing(index_elements=[PairingCode.code], index_where=unused)
+            .returning(PairingCode.id)
+        )
+        if inserted is None:
             continue
+        await session.commit()
+        response.headers["Cache-Control"] = "no-store"
         base = request.app.state.settings.PUBLIC_FRONTEND_URL.rstrip("/")
         return PairingCodeOut(code=code, expires_at=expires_at, pair_url=f"{base}/app/pair?code={code}")
     raise AppError(503, "PAIRING_CODE_UNAVAILABLE", "Could not generate a pairing code, try again")
@@ -65,9 +72,13 @@ async def list_devices(rid: uuid.UUID, member: Member, session: Session) -> list
 @router.delete("/devices/{device_id}", status_code=204, response_class=Response)
 async def revoke_device(rid: uuid.UUID, device_id: uuid.UUID, member: Member, session: Session) -> Response:
     """Отключить телефон: токен перестаёт действовать (→ 401, телефон возвращается на `/app/pair`)."""
-    device = await session.scalar(select(Device).where(Device.id == device_id, Device.recipient_id == rid))
-    if device is None or device.revoked_at is not None:
+    revoked = await session.scalar(
+        update(Device)
+        .where(Device.id == device_id, Device.recipient_id == rid, Device.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(UTC))
+        .returning(Device.id)
+    )
+    if revoked is None:
         raise not_found()
-    device.revoked_at = datetime.now(UTC)
     await session.commit()
     return Response(status_code=204)
