@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     DEV_TOOLS: bool = False
     DEMO_PASSWORD: str = Field(default="", repr=False)
     LOG_LEVEL: str = "INFO"
+    # Лимит запросов кабинета семьи на пользователя (ТЗ 12: все F-эндпоинты — 300 / мин).
+    USER_RATE_LIMIT: str = "300/minute"
 
     @field_validator("DATABASE_URL")
     @classmethod

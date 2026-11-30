@@ -10,6 +10,8 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.api import dev, public
+from app.api.deps import UserRateLimiter
+from app.api.family import account
 from app.config import Settings, get_settings
 from app.db import create_engine, create_sessionmaker
 from app.errors import (
@@ -19,6 +21,7 @@ from app.errors import (
     install_error_handlers,
 )
 from app.ml.digits import load_recognizer
+from app.security import TokenVerifier
 
 API_PREFIX = "/api"
 logger = logging.getLogger(__name__)
@@ -56,6 +59,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     app.state.settings = settings
+    # Проверка JWT Supabase через JWKS; ключи загружаются лениво при первом запросе семьи.
+    app.state.token_verifier = TokenVerifier.for_supabase(settings.SUPABASE_URL, settings.SUPABASE_JWT_SECRET)
+    app.state.user_rate_limiter = UserRateLimiter(settings.USER_RATE_LIMIT)
 
     # Порядок: последний добавленный — внешний. CORS снаружи, чтобы и 413/500 приходили с CORS-заголовками.
     app.add_middleware(UnhandledErrorMiddleware)
@@ -69,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_error_handlers(app)
     app.include_router(public.router, prefix=API_PREFIX)
+    app.include_router(account.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
     return app
