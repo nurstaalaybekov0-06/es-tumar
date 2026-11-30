@@ -56,6 +56,11 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, lazy: () => import("@/family/RecipientsPage").then((m) => ({ Component: m.RecipientsPage })) },
               { path: "account", lazy: () => import("@/family/AccountPage").then((m) => ({ Component: m.AccountPage })) },
+              { path: "new", lazy: () => import("@/family/recipient/WizardPage").then((m) => ({ Component: m.WizardPage })) },
+              {
+                path: ":rid/settings",
+                lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),
+              },
               { path: "*", lazy: () => import("@/family/FamilySoon").then((m) => ({ Component: m.FamilySoon })) },
             ],
           },
