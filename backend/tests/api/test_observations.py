@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
+from app.api.family import observations
 from app.main import create_app
 from app.models.enums import JOURNAL_KINDS
 from app.services.observations.config import IADL_AREAS
@@ -57,9 +60,10 @@ async def post_q(c: httpx.AsyncClient, rid: str, body: dict, user: uuid.UUID = O
 async def test_iqcode_requires_knowing_person_10_years(env) -> None:
     c, _, rid = env
     body = iq([3] * 16)
-    for knows in ({}, {"knows_10_years": False}, {"knows_10_years": None}):
-        without = {k: v for k, v in body.items() if k != "knows_10_years"} | knows
-        assert (await post_q(c, rid, without)).status_code == 422
+    missing = {k: v for k, v in body.items() if k != "knows_10_years"}
+    assert (await post_q(c, rid, missing)).status_code == 422
+    for invalid in (False, None, 1, "true"):
+        assert (await post_q(c, rid, body | {"knows_10_years": invalid})).status_code == 422
     assert (await post_q(c, rid, body)).status_code == 201
 
 
@@ -107,6 +111,36 @@ async def test_iadl_counts_and_detects_loss(env) -> None:
 
 
 @pytest.mark.parametrize(
+    ("baseline", "changed", "flag"),
+    [
+        (iq([3] * 16), iq([3] * 12 + [4] * 4), "iqcode_rise"),
+        (iadl(), iadl(money="light_help"), "iadl_loss:money"),
+    ],
+    ids=["iqcode", "iadl"],
+)
+async def test_concurrent_questionnaires_use_history_order(
+    env, monkeypatch: pytest.MonkeyPatch, baseline: dict, changed: dict, flag: str
+) -> None:
+    c, _, rid = env
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime.now(UTC)
+    monkeypatch.setattr(observations, "datetime", clock)
+
+    first = await post_q(c, rid, baseline)
+    assert first.status_code == 201, first.text
+    concurrent = await asyncio.gather(post_q(c, rid, changed), post_q(c, rid, changed))
+    assert all(response.status_code == 201 for response in concurrent), [r.text for r in concurrent]
+
+    resp = await c.get(f"/api/recipients/{rid}/questionnaires", headers=auth_header(OWNER))
+    assert resp.status_code == 200, resp.text
+    history = resp.json()
+    assert len(history) == 3 and history[-1]["id"] == first.json()["id"]
+    assert [row["flags"] for row in history] == [[], [flag], []]
+    newest, middle, oldest = (datetime.fromisoformat(row["created_at"]) for row in history)
+    assert newest > middle > oldest
+
+
+@pytest.mark.parametrize(
     "body",
     [
         {"kind": "gds15", "answers": {}},
@@ -121,6 +155,7 @@ async def test_iadl_counts_and_detects_loss(env) -> None:
         iq([3] * 15 + [None]),
         {**iq([3] * 16), "extra": 1},
         iadl(money="sometimes"),
+        {**iadl(), "knows_10_years": "false"},
         {"kind": "iadl8", "answers": dict.fromkeys(IADL_AREAS[:-1], "self")},
         {"kind": "iadl8", "answers": {**dict.fromkeys(IADL_AREAS, "self"), "car": "self"}},
     ],
@@ -205,6 +240,15 @@ async def test_journal_entry_with_time_and_note(env) -> None:
     assert len(await sql(url, "select id from journal_entries")) == 2
 
 
+async def test_journal_note_accepts_500_characters_after_trimming(env) -> None:
+    c, url, rid = env
+    note = "ө" * 500
+    resp = await post_j(c, rid, {"kind": "other", "note": f" \t{note}\n "})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["note"] == note
+    assert await sql(url, "select note from journal_entries") == [(note,)]
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -213,6 +257,8 @@ async def test_journal_entry_with_time_and_note(env) -> None:
         {"kind": "fall", "note": "a\x00b"},
         {"kind": "fall", "occurred_at": "2026-01-01T10:00:00"},  # без часового пояса
         {"kind": "fall", "occurred_at": "not a date"},
+        {"kind": "fall", "occurred_at": 1_796_054_400},
+        {"kind": "fall", "note": 1},
         {"kind": "fall", "extra": True},
     ],
 )
@@ -261,8 +307,35 @@ async def test_journal_feed_counts_filter_and_pages(env) -> None:
     assert [e["author_name"] for e in falls["items"]] == ["Бакыт", "Айгуль"]
     assert [e["can_delete"] for e in falls["items"]] == [True, False]  # участник удаляет только своё
 
-    for query in ("limit=0", "limit=101", "kind=dance", "before=yesterday"):
+    for query in (
+        "limit=0",
+        "limit=101",
+        "kind=dance",
+        "before=yesterday",
+        "before=2026-11-30T10:00:00Z~",
+        "before=0001-01-01T00:00:00%2B01:00",
+    ):
         assert (await c.get(f"/api/recipients/{rid}/journal?{query}", headers=h)).status_code == 422
+
+
+async def test_journal_counts_within_last_30_days(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _, rid = env
+    now = datetime.now(UTC)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr(observations, "datetime", clock)
+    for moment in (
+        now - timedelta(days=30, microseconds=1),
+        now - timedelta(days=30),
+        now,
+        now + timedelta(minutes=2),
+    ):
+        resp = await post_j(c, rid, {"kind": "fall", "occurred_at": moment.isoformat()})
+        assert resp.status_code == 201, resp.text
+
+    resp = await c.get(f"/api/recipients/{rid}/journal", headers=auth_header(OWNER))
+    assert resp.status_code == 200, resp.text
+    assert len(resp.json()["items"]) == 4 and resp.json()["counts_30d"]["fall"] == 2
 
 
 async def test_journal_delete_author_or_owner(env) -> None:
@@ -280,6 +353,15 @@ async def test_journal_delete_author_or_owner(env) -> None:
     assert (await c.delete(f"/api/journal/{uuid.uuid4()}", headers=auth_header(OWNER))).status_code == 404
     left = (await c.get(f"/api/recipients/{rid}/journal", headers=auth_header(OWNER))).json()["items"]
     assert [e["id"] for e in left] == [by_owner]
+
+
+async def test_concurrent_journal_deletion_only_succeeds_once(env) -> None:
+    c, _, rid = env
+    entry = await post_j(c, rid, {"kind": "fall"}, MEMBER)
+    assert entry.status_code == 201, entry.text
+    path = f"/api/journal/{entry.json()['id']}"
+    results = await asyncio.gather(*(c.delete(path, headers=auth_header(user)) for user in (MEMBER, OWNER)))
+    assert sorted(response.status_code for response in results) == [204, 404]
 
 
 async def test_journal_is_private_to_circle(env) -> None:

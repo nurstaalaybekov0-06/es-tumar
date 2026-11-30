@@ -18,7 +18,7 @@ from app.api.deps import CurrentUser, Member, Session, membership_for
 from app.errors import AppError, not_found
 from app.i18n import observations as texts
 from app.i18n.findings import Lang
-from app.models import CareRecipient, JournalEntry, Profile, Questionnaire
+from app.models import CareCircleMember, CareRecipient, JournalEntry, Profile, Questionnaire
 from app.models.enums import JOURNAL_KINDS
 from app.schemas.observations import (
     IqcodeIn,
@@ -100,8 +100,25 @@ async def create_questionnaire(
     request: Request,
 ) -> QuestionnaireOut:
     """Подсчёт и флаги. Опросники одного подопечного идут по очереди: флаги зависят от предыдущего."""
-    await session.execute(select(CareRecipient.id).where(CareRecipient.id == rid).with_for_update())
+    locked = await session.scalar(
+        select(CareRecipient.id)
+        .join(CareCircleMember, CareCircleMember.recipient_id == CareRecipient.id)
+        .where(CareRecipient.id == rid, CareCircleMember.user_id == member.user_id)
+        .with_for_update(of=(CareRecipient, CareCircleMember), key_share=True)
+    )
+    if locked is None:
+        raise not_found()
+
     now = datetime.now(UTC)
+    latest_at = await session.scalar(
+        select(Questionnaire.created_at)
+        .where(Questionnaire.recipient_id == rid)
+        .order_by(Questionnaire.created_at.desc())
+        .limit(1)
+    )
+    if latest_at is not None and now <= latest_at:
+        # При совпадении или откате часов история сохраняет порядок расчёта флагов.
+        now = latest_at + timedelta(microseconds=1)
     if isinstance(body, IqcodeIn):
         answers: dict = {k: body.answers[k] for k in config.IQCODE_ITEMS}
         result = score_iqcode(answers)
@@ -200,15 +217,14 @@ def _cursor(entry: JournalEntry) -> str:
 
 
 def _parse_cursor(value: str) -> tuple[datetime, uuid.UUID | None]:
-    stamp, _, raw_id = value.partition("~")
+    stamp, separator, raw_id = value.partition("~")
     try:
         moment = datetime.fromisoformat(stamp)
-        entry_id = uuid.UUID(raw_id) if raw_id else None
-    except ValueError:
+        if moment.tzinfo is None:
+            raise ValueError("missing offset")
+        return moment.astimezone(UTC), uuid.UUID(raw_id) if separator else None
+    except (ValueError, OverflowError):
         raise AppError(422, "VALIDATION_ERROR", "Invalid cursor") from None
-    if moment.tzinfo is None:
-        raise AppError(422, "VALIDATION_ERROR", "Invalid cursor")
-    return moment, entry_id
 
 
 def _entry_out(entry: JournalEntry, name: str | None, user_id: uuid.UUID, is_owner: bool) -> JournalEntryOut:
@@ -259,10 +275,11 @@ async def list_journal(
     ).all()
     page, more = rows[:limit], len(rows) > limit
 
-    since = datetime.now(UTC) - timedelta(days=config.JOURNAL_COUNT_DAYS)
+    now = datetime.now(UTC)
+    since = now - timedelta(days=config.JOURNAL_COUNT_DAYS)
     counted = await session.execute(
         select(JournalEntry.kind, func.count())
-        .where(JournalEntry.recipient_id == rid, JournalEntry.occurred_at >= since)
+        .where(JournalEntry.recipient_id == rid, JournalEntry.occurred_at.between(since, now))
         .group_by(JournalEntry.kind)
     )
     counts = dict.fromkeys(JOURNAL_KINDS, 0) | {k: n for k, n in counted.tuples()}
@@ -281,7 +298,7 @@ async def create_journal_entry(
     occurred_at = body.occurred_at or now
     if occurred_at > now + config.JOURNAL_FUTURE_SKEW or occurred_at < now - config.JOURNAL_MAX_AGE:
         raise AppError(
-            422, "INVALID_OCCURRED_AT", "The date must be within the last year and not in the future"
+            422, "INVALID_OCCURRED_AT", "The date is outside the allowed range, including clock skew"
         )
     entry = JournalEntry(
         recipient_id=rid,
