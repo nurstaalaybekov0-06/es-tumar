@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import Iterable
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,7 +70,7 @@ async def _observation_history(
         .order_by(GameResult.local_day, GameResult.started_at, GameResult.id)
     )
     if since is not None:
-        games = games.where(GameResult.started_at >= since)
+        games = games.where(GameResult.started_at > since)
     for row, excluded in await session.execute(games):
         extract = GAME_METRICS.get(row.game)
         for key, value in extract(row.metrics) if extract else ():
@@ -87,7 +88,7 @@ async def _observation_history(
         .order_by(ClockTest.created_at, ClockTest.id)
     )
     if since is not None:
-        clocks = clocks.where(ClockTest.created_at >= since)
+        clocks = clocks.where(ClockTest.created_at > since)
     for row, excluded in await session.execute(clocks):
         day = row.created_at.astimezone(tz).date()
         if excluded:
@@ -116,10 +117,19 @@ async def save_snapshot(session: AsyncSession, recipient_id: uuid.UUID, snap: Sn
             set_={k: stmt.excluded[k] for k in ("value", "domains", "metrics_used", "baseline_ready")},
         )
     )
+
+
+async def _save_baselines(session: AsyncSession, recipient: CareRecipient, snap: Snapshot) -> None:
+    await session.execute(
+        delete(BaselineRow).where(
+            BaselineRow.recipient_id == recipient.id, BaselineRow.metric_key.not_in(snap.baselines)
+        )
+    )
+    tz = ZoneInfo(recipient.timezone)
     for key, b in snap.baselines.items():
-        frozen_at = datetime.combine(b.frozen_on, time.min, tzinfo=UTC) if b.frozen_on else None
+        frozen_at = datetime.combine(b.frozen_on, time.min, tzinfo=tz) if b.frozen_on else None
         row = {"mean": b.mean, "sd": b.sd, "n": b.n, "status": b.status, "frozen_at": frozen_at}
-        bstmt = insert(BaselineRow).values(recipient_id=recipient_id, metric_key=key, **row)
+        bstmt = insert(BaselineRow).values(recipient_id=recipient.id, metric_key=key, **row)
         await session.execute(
             bstmt.on_conflict_do_update(
                 index_elements=[BaselineRow.recipient_id, BaselineRow.metric_key], set_=row
@@ -127,13 +137,36 @@ async def save_snapshot(session: AsyncSession, recipient_id: uuid.UUID, snap: Sn
         )
 
 
-async def recompute_day(session: AsyncSession, recipient_id: uuid.UUID, day: date) -> Snapshot | None:
-    """Пересчитать снимок за день и сохранить (после нового результата, исключения сессии, сброса нормы)."""
-    recipient = await session.get(CareRecipient, recipient_id)
+async def recompute_day(
+    session: AsyncSession, recipient_id: uuid.UUID, day: date, changed_days: Iterable[date] = ()
+) -> Snapshot | None:
+    """Пересчитать снимок и затронутые изменением снимки текущей нормы."""
+    recipient = await session.get(
+        CareRecipient, recipient_id, with_for_update={"key_share": True}, populate_existing=True
+    )
     if recipient is None:
         return None
-    snap = compute_snapshot(day, await load_observations(session, recipient))
+    reset_day = today_for(recipient, recipient.baseline_reset_at) if recipient.baseline_reset_at else None
+    if reset_day is not None and day < reset_day:
+        return None
+    earlier = {d for d in changed_days if d < day and (reset_day is None or reset_day <= d)}
+    if earlier:
+        # Изменение результата может повлиять на медиану, перенос monthly и саму норму в следующих снимках.
+        earlier.update(
+            await session.scalars(
+                select(IndexSnapshot.day).where(
+                    IndexSnapshot.recipient_id == recipient_id,
+                    IndexSnapshot.day >= min(earlier),
+                    IndexSnapshot.day < day,
+                )
+            )
+        )
+    observations = await load_observations(session, recipient)
+    for earlier_day in sorted(earlier):
+        await save_snapshot(session, recipient_id, compute_snapshot(earlier_day, observations))
+    snap = compute_snapshot(day, observations)
     await save_snapshot(session, recipient_id, snap)
+    await _save_baselines(session, recipient, snap)
     return snap
 
 
@@ -142,8 +175,16 @@ def today_for(recipient: CareRecipient, now: datetime) -> date:
 
 
 async def reset_baseline(session: AsyncSession, recipient: CareRecipient, now: datetime) -> None:
+    """Сбросить норму под блокировкой подопечного, сохранив историю до местного дня сброса."""
     recipient.baseline_reset_at = now
     await session.execute(delete(BaselineRow).where(BaselineRow.recipient_id == recipient.id))
+    day = today_for(recipient, now)
+    await session.execute(
+        update(IndexSnapshot)
+        .where(IndexSnapshot.recipient_id == recipient.id, IndexSnapshot.day > day)
+        .values(value=None, domains={}, metrics_used={}, baseline_ready=False)
+    )
+    await save_snapshot(session, recipient.id, Snapshot(day=day, value=None, baseline_ready=False))
 
 
 async def _rule_alert_history(
