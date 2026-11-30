@@ -2,29 +2,28 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
+from dotenv import dotenv_values
 from fastapi import FastAPI
 
 from app.config import Settings
 from app.main import create_app
 
+type ClientFactory = Callable[[FastAPI], AbstractAsyncContextManager[httpx.AsyncClient]]
 
-def _test_database_url() -> str | None:
+
+def _test_database_url(env_file: Path) -> str | None:
     url = os.environ.get("TEST_DATABASE_URL")
-    if url:
-        return url
-    env_file = Path(__file__).resolve().parents[1] / ".env"
-    if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("TEST_DATABASE_URL="):
-                return line.split("=", 1)[1].strip() or None
-    return None
+    if url is None and env_file.is_file():
+        url = dotenv_values(env_file).get("TEST_DATABASE_URL")
+    return url or None
 
 
-TEST_DATABASE_URL = _test_database_url()
+TEST_DATABASE_URL = _test_database_url(Path(__file__).resolve().parents[1] / ".env")
 UNREACHABLE_DATABASE_URL = "postgresql+asyncpg://postgres:x@127.0.0.1:1/none"
 
 requires_db = pytest.mark.skipif(TEST_DATABASE_URL is None, reason="TEST_DATABASE_URL не задан")
@@ -49,6 +48,7 @@ def settings_factory() -> Callable[..., Settings]:
     return make_settings
 
 
+@asynccontextmanager
 async def _client_for(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
@@ -57,20 +57,13 @@ async def _client_for(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-async def client_factory() -> AsyncIterator[Callable[[FastAPI], object]]:
+def client_factory() -> ClientFactory:
     """Фабрика клиентов: `async with client_factory(app) as c`."""
-    import contextlib
-
-    @contextlib.asynccontextmanager
-    async def factory(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-        async for client in _client_for(app):
-            yield client
-
-    yield factory
+    return _client_for
 
 
 @pytest.fixture
 async def client() -> AsyncIterator[httpx.AsyncClient]:
     app = create_app(make_settings())
-    async for c in _client_for(app):
+    async with _client_for(app) as c:
         yield c

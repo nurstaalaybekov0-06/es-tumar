@@ -8,20 +8,26 @@ PYTHON_BIN="${PYTHON_BIN:-python3.12}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/es-clean-XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
-if [[ -z "${TEST_DATABASE_URL:-}" && -f "$ROOT/backend/.env" ]]; then
-  TEST_DATABASE_URL="$(grep '^TEST_DATABASE_URL=' "$ROOT/backend/.env" | head -1 | cut -d= -f2-)"
-fi
-export TEST_DATABASE_URL="${TEST_DATABASE_URL:-}"
-
 echo "==> clone $(git -C "$ROOT" rev-parse --short HEAD) → $TMP"
 git clone -q "$ROOT" "$TMP/es"
 cd "$TMP/es"
 
 if [[ -d backend ]]; then
-  echo "==> backend: новый venv"
-  "$PYTHON_BIN" -m venv backend/.venv
-  backend/.venv/bin/pip install -q --upgrade pip
-  backend/.venv/bin/pip install -q -r backend/requirements-dev.txt
+  if [[ -z "${PYTHON:-}" ]]; then
+    echo "==> backend: новый venv"
+    "$PYTHON_BIN" -m venv backend/.venv
+    backend/.venv/bin/pip install -q -r backend/requirements-dev.txt
+    export PYTHON="$TMP/es/backend/.venv/bin/python"
+  fi
+  if [[ -z "${TEST_DATABASE_URL+x}" && -f "$ROOT/backend/.env" ]]; then
+    TEST_DATABASE_URL="$("$PYTHON" -c '
+from dotenv import dotenv_values
+from sys import argv
+
+print(dotenv_values(argv[1]).get("TEST_DATABASE_URL") or "")
+' "$ROOT/backend/.env")"
+    export TEST_DATABASE_URL
+  fi
 fi
 if [[ -f frontend/package-lock.json ]]; then
   echo "==> frontend: npm ci"

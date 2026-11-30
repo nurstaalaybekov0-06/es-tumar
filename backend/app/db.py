@@ -19,6 +19,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
         max_overflow=0,
         pool_pre_ping=True,
         pool_timeout=10,
+        hide_parameters=True,
         connect_args={**settings.database_connect_args, "timeout": 5},
     )
 

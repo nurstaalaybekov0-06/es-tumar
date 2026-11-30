@@ -35,3 +35,4 @@ ml/checkpoints/
 .vscode/
 *.log
 .local/
+pgdata/

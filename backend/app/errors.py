@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 from http import HTTPStatus
-from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.middleware.cors import CORSMiddleware
+from starlette.responses import Response
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorResponse(BaseModel):
@@ -39,36 +45,48 @@ def not_found(detail: str = "Not found") -> AppError:
     return AppError(404, "NOT_FOUND", detail)
 
 
-def _status_code_name(status_code: int) -> str:
-    try:
-        return HTTPStatus(status_code).name
-    except ValueError:
-        return "ERROR"
-
-
-def _body(detail: str, code: str, **extra: Any) -> dict[str, Any]:
-    return {"detail": detail, "code": code, **extra}
+def error_response(
+    status_code: int, code: str, detail: str, headers: dict[str, str] | None = None
+) -> JSONResponse:
+    return JSONResponse({"detail": detail, "code": code}, status_code=status_code, headers=headers)
 
 
 async def _app_error_handler(_: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(_body(exc.detail, exc.code), status_code=exc.status_code, headers=exc.headers)
+    return error_response(exc.status_code, exc.code, exc.detail, exc.headers)
 
 
 async def _http_error_handler(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-    detail = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
-    return JSONResponse(
-        _body(detail, _status_code_name(exc.status_code)),
-        status_code=exc.status_code,
-        headers=getattr(exc, "headers", None),
-    )
+    try:
+        status = HTTPStatus(exc.status_code)
+    except ValueError:
+        code, phrase = "ERROR", "HTTP error"
+    else:
+        code, phrase = status.name, status.phrase
+    detail = exc.detail if isinstance(exc.detail, str) else phrase
+    return error_response(exc.status_code, code, detail, exc.headers)
 
 
-async def _validation_error_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    errors = [
-        {"loc": list(e.get("loc", ())), "msg": str(e.get("msg", "")), "type": str(e.get("type", ""))}
-        for e in exc.errors()
-    ]
-    return JSONResponse(_body("Validation error", "VALIDATION_ERROR", errors=errors), status_code=422)
+async def _validation_error_handler(_: Request, __: RequestValidationError) -> JSONResponse:
+    return error_response(422, "VALIDATION_ERROR", "Validation error")
+
+
+class UnhandledErrorMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        try:
+            return await call_next(request)
+        except Exception:
+            # Текст исключения может содержать данные запроса или параметры БД (ТЗ 12).
+            logger.error("INTERNAL_SERVER_ERROR")
+            return error_response(500, "INTERNAL_SERVER_ERROR", "Internal Server Error")
+
+
+class ErrorResponseCORSMiddleware(CORSMiddleware):
+    def preflight_response(self, request_headers: Headers) -> Response:
+        response = super().preflight_response(request_headers)
+        if response.status_code < 400:
+            return response
+        headers = {key: value for key, value in response.headers.items() if not key.startswith("content-")}
+        return error_response(response.status_code, "CORS_REJECTED", "Disallowed CORS request", headers)
 
 
 def install_error_handlers(app: FastAPI) -> None:
