@@ -15,20 +15,54 @@ export function homeLoader() {
   return target ? replace(target) : null;
 }
 
+// Разделы семьи — отдельные чанки: supabase-js не попадает в лендинг и тест часов.
+const family = {
+  root: () => import("@/family/FamilyRoot").then((m) => ({ Component: m.FamilyRoot })),
+  guarded: (load: () => Promise<{ Component: React.ComponentType }>) => async () => {
+    const [{ RequireFamilyAuth }, { Component: Page }] = await Promise.all([
+      import("@/family/auth/RequireFamilyAuth"),
+      load(),
+    ]);
+    return {
+      Component: () => (
+        <RequireFamilyAuth>
+          <Page />
+        </RequireFamilyAuth>
+      ),
+    };
+  },
+};
+
 export const routes: RouteObject[] = [
   {
     element: <RootLayout />,
     children: [
       { path: "/", loader: homeLoader, element: <Landing /> },
       { path: "/privacy", element: <Privacy /> },
-      // Разделы следующих фаз: /auth/* и /family/* — 2.5, /app/* — 2.7.
+      { path: "/test", element: <GuestTestPage /> },
       {
-        path: "/test",
-        element: <GuestTestPage />,
+        lazy: family.root,
+        children: [
+          { path: "/auth/login", lazy: () => import("@/family/auth/LoginPage").then((m) => ({ Component: m.LoginPage })) },
+          { path: "/auth/register", lazy: () => import("@/family/auth/RegisterPage").then((m) => ({ Component: m.RegisterPage })) },
+          { path: "/auth/reset", lazy: () => import("@/family/auth/ResetPage").then((m) => ({ Component: m.ResetPage })) },
+          {
+            path: "/invite/:token",
+            lazy: family.guarded(() => import("@/family/InvitePage").then((m) => ({ Component: m.InvitePage }))),
+          },
+          {
+            path: "/family",
+            lazy: family.guarded(() => import("@/family/FamilyLayout").then((m) => ({ Component: m.FamilyLayout }))),
+            children: [
+              { index: true, lazy: () => import("@/family/RecipientsPage").then((m) => ({ Component: m.RecipientsPage })) },
+              { path: "account", lazy: () => import("@/family/AccountPage").then((m) => ({ Component: m.AccountPage })) },
+              { path: "*", lazy: () => import("@/family/FamilySoon").then((m) => ({ Component: m.FamilySoon })) },
+            ],
+          },
+        ],
       },
-      { path: "/auth/*", element: <Placeholder /> },
+      // Телефон пожилого — задача 2.7.
       { path: "/app/*", element: <Placeholder /> },
-      { path: "/family/*", element: <Placeholder /> },
       { path: "*", element: <NotFound /> },
     ],
   },
