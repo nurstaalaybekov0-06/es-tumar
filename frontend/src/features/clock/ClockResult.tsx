@@ -7,7 +7,7 @@ import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 
 import type { ClockScore } from "./api";
-import { ClockDrawing } from "./ClockDrawing";
+import { ClockInspector } from "./ClockInspector";
 import { levelView, type LevelTone } from "./result";
 import type { ClockInput } from "./types";
 
@@ -91,7 +91,7 @@ export function ClockResult({ input, result, lang, headingRef, onAgain, onCreate
 
       <Card className="self-start p-3 [grid-area:draw] sm:p-4">
         <h2 className="px-1 pb-2 text-lg font-semibold">{t("guest.result.drawing")}</h2>
-        <ClockDrawing input={input} className="w-full rounded-md" />
+        <ClockInspector input={input} detected={result.detected} />
       </Card>
 
       <section aria-labelledby="findings-title" className="[grid-area:find]">

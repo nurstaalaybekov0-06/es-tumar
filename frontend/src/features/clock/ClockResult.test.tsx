@@ -47,6 +47,13 @@ describe("ClockResult (ТЗ 7.1)", () => {
     expect(screen.getByText(/не медицинское изделие и не ставит диагноз/)).toBeInTheDocument();
   });
 
+  it("рисунок со слоем «что увидел ИИ» и повтором рисования (ТЗ 7.1, 8.1.9–8.1.10)", () => {
+    renderResult(score);
+    expect(screen.getByTestId("clock-overlay")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повтор рисования" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: /Шкала времени/ })).toBeInTheDocument();
+  });
+
   it("при образовании < 5 лет уровня нет — показан текст про образование", () => {
     renderResult(lowEducation);
     expect(screen.getByTestId("clock-level")).toHaveTextContent(/При небольшом опыте учёбы/);
