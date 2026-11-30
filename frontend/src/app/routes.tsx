@@ -1,4 +1,4 @@
-import { redirect, type RouteObject } from "react-router";
+import { replace, type RouteObject } from "react-router";
 
 import { hasDeviceToken, hasFamilySession, resolveHomeRedirect } from "@/lib/session";
 import { Landing } from "@/public/Landing";
@@ -11,7 +11,7 @@ import { RootLayout } from "./RootLayout";
 /** Умный редирект `/` до рендера (ТЗ 7.1): без мигания лендинга на телефоне пожилого. */
 export function homeLoader() {
   const target = resolveHomeRedirect({ hasDeviceToken: hasDeviceToken(), hasFamilySession: hasFamilySession() });
-  return target ? redirect(target) : null;
+  return target ? replace(target) : null;
 }
 
 export const routes: RouteObject[] = [

@@ -14,7 +14,7 @@ export function Landing() {
   const { t } = useTranslation();
   return (
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 py-6 sm:px-6">
-      <header className="flex items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <img src="/icons/logo.svg" alt="" width={56} height={56} className="size-14 rounded-2xl" />
           <span className="text-4xl font-bold">{t("common.appName")}</span>
@@ -45,19 +45,19 @@ export function Landing() {
         <nav aria-label={t("common.appName")} className="mt-8 flex flex-col gap-4">
           <Link
             to="/test"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl bg-primary px-6 text-center text-xl font-bold text-primary-ink"
+            className="flex min-h-[72px] items-center justify-center rounded-2xl bg-primary px-6 py-3 text-center text-xl font-bold text-primary-ink"
           >
             {t("landing.cta.test")}
           </Link>
           <Link
             to="/auth/login"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-primary px-6 text-center text-xl font-bold text-primary"
+            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-primary px-6 py-3 text-center text-xl font-bold text-primary"
           >
             {t("landing.cta.family")}
           </Link>
           <Link
             to="/app/pair"
-            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-ink px-6 text-center text-xl font-bold text-ink"
+            className="flex min-h-[72px] items-center justify-center rounded-2xl border-2 border-ink px-6 py-3 text-center text-xl font-bold text-ink"
           >
             {t("landing.cta.elder")}
           </Link>
@@ -66,7 +66,7 @@ export function Landing() {
 
       <footer className="mt-10 border-t border-ink/15 pt-4 text-base">
         <p>{t("common.disclaimer")}</p>
-        <Link to="/privacy" className="mt-2 inline-block font-semibold underline">
+        <Link to="/privacy" className="mt-2 inline-flex min-h-12 items-center font-semibold underline">
           {t("landing.privacy")}
         </Link>
       </footer>

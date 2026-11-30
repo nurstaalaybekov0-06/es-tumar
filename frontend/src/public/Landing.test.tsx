@@ -3,11 +3,14 @@ import "@/i18n";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { routes } from "@/app/routes";
 import { setLanguage } from "@/i18n";
 import { DEVICE_TOKEN_KEY } from "@/lib/session";
+
+const FAMILY_SESSION_KEY = "sb-ref123-auth-token";
+const familySession = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: 4_102_444_800 });
 
 function renderAt(path: string) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -15,7 +18,10 @@ function renderAt(path: string) {
   return router;
 }
 
+beforeEach(() => vi.stubEnv("VITE_SUPABASE_URL", "https://ref123.supabase.co"));
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await act(() => setLanguage("ru"));
   localStorage.clear();
 });
@@ -37,7 +43,11 @@ describe("лендинг (ТЗ 7.1)", () => {
       "href",
       "/app/pair",
     );
-    expect(screen.getByText(/не медицинское изделие и не ставит диагноз/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Эс — не медицинское изделие и не ставит диагноз. Результаты помогают заметить изменения и вовремя обратиться к врачу.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Приватность" })).toHaveAttribute("href", "/privacy");
   });
 
@@ -46,11 +56,32 @@ describe("лендинг (ТЗ 7.1)", () => {
     renderAt("/");
     await user.click(await screen.findByRole("button", { name: "Кыргызча" }));
     expect(await screen.findByRole("link", { name: "Саат тестин акысыз өтүү" })).toBeInTheDocument();
+    expect(screen.getByText(/Эс медициналык буюм эмес жана диагноз койбойт\./)).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("ky");
     expect(screen.getByRole("button", { name: "Кыргызча" })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Русский" }));
     expect(await screen.findByRole("link", { name: "Бесплатно пройти тест часов" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("ru");
+  });
+
+  it("основные ссылки и переключатель языка доступны с клавиатуры", async () => {
+    const user = userEvent.setup();
+    const router = renderAt("/");
+    await screen.findByRole("heading", { level: 1 });
+    for (const control of [
+      screen.getByRole("button", { name: "Кыргызча" }),
+      screen.getByRole("button", { name: "Русский" }),
+      screen.getByRole("link", { name: "Бесплатно пройти тест часов" }),
+      screen.getByRole("link", { name: "Я родственник — войти" }),
+      screen.getByRole("link", { name: "Это телефон пожилого человека — подключить" }),
+      screen.getByRole("link", { name: "Приватность" }),
+    ]) {
+      await user.tab();
+      expect(control).toHaveFocus();
+    }
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: "Приватность" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/privacy");
   });
 
   it("в тексте лендинга нет запрещённых формулировок (ТЗ 11.4)", async () => {
@@ -68,17 +99,18 @@ describe("умный редирект `/`", () => {
     localStorage.setItem(DEVICE_TOKEN_KEY, "tok");
     const router = renderAt("/");
     await waitFor(() => expect(router.state.location.pathname).toBe("/app"));
+    expect(router.state.historyAction).toBe("REPLACE");
   });
 
   it("сессия семьи → /family", async () => {
-    localStorage.setItem("sb-ref123-auth-token", '{"access_token":"x"}');
+    localStorage.setItem(FAMILY_SESSION_KEY, familySession);
     const router = renderAt("/");
     await waitFor(() => expect(router.state.location.pathname).toBe("/family"));
   });
 
   it("и токен, и сессия → /app; кабинет открывается напрямую", async () => {
     localStorage.setItem(DEVICE_TOKEN_KEY, "tok");
-    localStorage.setItem("sb-ref123-auth-token", '{"access_token":"x"}');
+    localStorage.setItem(FAMILY_SESSION_KEY, familySession);
     const router = renderAt("/");
     await waitFor(() => expect(router.state.location.pathname).toBe("/app"));
     const direct = renderAt("/family");
@@ -86,6 +118,22 @@ describe("умный редирект `/`", () => {
   });
 
   it("ничего нет → лендинг", async () => {
+    const router = renderAt("/");
+    await screen.findByRole("link", { name: "Бесплатно пройти тест часов" });
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("повреждённая сессия → лендинг", async () => {
+    localStorage.setItem(FAMILY_SESSION_KEY, "{");
+    const router = renderAt("/");
+    await screen.findByRole("link", { name: "Бесплатно пройти тест часов" });
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("браузер блокирует доступ к localStorage → лендинг", async () => {
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("Доступ запрещён", "SecurityError");
+    });
     const router = renderAt("/");
     await screen.findByRole("link", { name: "Бесплатно пройти тест часов" });
     expect(router.state.location.pathname).toBe("/");

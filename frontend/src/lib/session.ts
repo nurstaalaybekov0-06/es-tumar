@@ -5,9 +5,6 @@
  */
 export const DEVICE_TOKEN_KEY = "es.deviceToken";
 
-/** supabase-js хранит сессию в localStorage под ключом `sb-<project-ref>-auth-token`. */
-const SUPABASE_SESSION_KEY = /^sb-[a-z0-9-]+-auth-token$/i;
-
 function safeStorage(): Storage | null {
   try {
     return window.localStorage;
@@ -16,20 +13,39 @@ function safeStorage(): Storage | null {
   }
 }
 
+function isNonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function hasDeviceToken(storage: Storage | null = safeStorage()): boolean {
-  const token = storage?.getItem(DEVICE_TOKEN_KEY);
-  return typeof token === "string" && token.trim().length > 0;
+  try {
+    return isNonEmptyString(storage?.getItem(DEVICE_TOKEN_KEY));
+  } catch {
+    return false;
+  }
 }
 
 export function hasFamilySession(storage: Storage | null = safeStorage()): boolean {
   if (!storage) return false;
-  for (let i = 0; i < storage.length; i += 1) {
-    const key = storage.key(i);
-    if (!key || !SUPABASE_SESSION_KEY.test(key)) continue;
-    const value = storage.getItem(key);
-    if (value && value !== "null") return true;
+  try {
+    const { hostname, protocol } = new URL(import.meta.env.VITE_SUPABASE_URL);
+    if (protocol !== "https:" && protocol !== "http:") return false;
+    // Ключ по умолчанию в supabase-js привязан к первому сегменту имени хоста.
+    const projectRef = hostname.split(".")[0];
+    const value = storage.getItem(`sb-${projectRef}-auth-token`);
+    if (!value) return false;
+    const session: unknown = JSON.parse(value);
+    // Истёкший access token может быть обновлён при входе в кабинет семьи.
+    return (
+      typeof session === "object" &&
+      session !== null &&
+      "access_token" in session && isNonEmptyString(session.access_token) &&
+      "refresh_token" in session && isNonEmptyString(session.refresh_token) &&
+      "expires_at" in session && Number.isFinite(session.expires_at)
+    );
+  } catch {
+    return false;
   }
-  return false;
 }
 
 export type HomeTarget = "/app" | "/family" | null;

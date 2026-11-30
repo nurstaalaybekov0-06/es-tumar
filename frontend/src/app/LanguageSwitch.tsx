@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 import { LANGUAGES, isLanguage, setLanguage } from "@/i18n";
 
 /** Переключатель «Кыргызча / Русский». Текущий язык отмечен `aria-pressed`. */
-export function LanguageSwitch({ className = "" }: { className?: string }) {
+export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
   const current = isLanguage(i18n.language) ? i18n.language : "ru";
   return (
-    <div role="group" aria-label={t("landing.languageLabel")} className={`flex gap-2 ${className}`}>
+    <div role="group" aria-label={t("landing.languageLabel")} className="flex flex-wrap gap-2">
       {[...LANGUAGES].reverse().map((lang) => (
         <button
           key={lang}

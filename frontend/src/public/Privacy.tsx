@@ -9,7 +9,7 @@ export function Privacy() {
       <h1 className="text-3xl font-bold">{t("privacy.title")}</h1>
       <p className="mt-4">{t("privacy.draft")}</p>
       <p className="mt-4">{t("common.disclaimer")}</p>
-      <Link to="/" className="mt-6 inline-block font-semibold underline">
+      <Link to="/" className="mt-6 inline-flex min-h-12 items-center font-semibold underline">
         {t("common.toMain")}
       </Link>
     </main>
