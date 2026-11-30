@@ -1,7 +1,7 @@
 import createClient from "openapi-fetch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { familyAuthMiddleware, isFamilyRequest, setFamilyAuth } from "./client";
+import { deviceAuthMiddleware, familyAuthMiddleware, isDeviceRequest, isFamilyRequest, setDeviceAuth, setFamilyAuth } from "./client";
 import type { paths } from "./schema";
 
 function clientWith(status: number) {
@@ -49,5 +49,37 @@ describe("API-клиент кабинета: JWT и 401 (ТЗ 4.1)", () => {
     expect(isFamilyRequest("https://x/api/public/clock/score")).toBe(false);
     expect(isFamilyRequest("https://x/api/devices")).toBe(true); // /devices ≠ /device
     expect(isFamilyRequest("https://x/static/app.js")).toBe(false);
+  });
+});
+
+describe("API-клиент телефона пожилого: X-Device-Token и 401 (задача 2.7)", () => {
+  it("добавляет токен устройства к /api/device/*, кроме привязки", async () => {
+    setDeviceAuth({ getToken: () => "dev-1", onUnauthorized: vi.fn() });
+    const fetch = vi.fn(async (_request: Request) => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }));
+    const client = createClient<paths>({ baseUrl: "https://api.example", fetch });
+    client.use(deviceAuthMiddleware);
+    await client.GET("/api/device/me");
+    await client.POST("/api/device/pair", { body: { code: "123456" } });
+    await client.GET("/api/recipients");
+    expect(fetch.mock.calls.map(([r]) => r.headers.get("X-Device-Token"))).toEqual(["dev-1", null, null]);
+    setDeviceAuth(null);
+  });
+
+  it("401 на запрос устройства вызывает сброс токена; на привязку — нет", async () => {
+    const onUnauthorized = vi.fn();
+    setDeviceAuth({ getToken: () => "revoked", onUnauthorized });
+    const fetch = vi.fn(async (_request: Request) => new Response("{}", { status: 401, headers: { "Content-Type": "application/json" } }));
+    const client = createClient<paths>({ baseUrl: "https://api.example", fetch });
+    client.use(deviceAuthMiddleware);
+    await client.GET("/api/device/me");
+    await client.POST("/api/device/pair", { body: { code: "123456" } });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    setDeviceAuth(null);
+  });
+
+  it("отличает пути телефона", () => {
+    expect(isDeviceRequest("https://x/api/device/me")).toBe(true);
+    expect(isDeviceRequest("https://x/api/device/pair")).toBe(false);
+    expect(isDeviceRequest("https://x/api/devices")).toBe(false);
   });
 });

@@ -7,7 +7,12 @@ export function apiOrigin(apiUrl: string = import.meta.env.VITE_API_URL ?? ""): 
   return apiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 }
 
-export const api = createClient<paths>({ baseUrl: apiOrigin() });
+// fetch берётся в момент запроса (а не при импорте) — тесты могут подменить его через vi.stubGlobal.
+// Без VITE_API_URL — тот же origin, что у страницы (абсолютный адрес нужен Request вне браузера).
+export const api = createClient<paths>({
+  baseUrl: apiOrigin() || (typeof window === "undefined" ? "" : window.location.origin),
+  fetch: (request) => globalThis.fetch(request),
+});
 
 export type Schemas = components["schemas"];
 export type ApiError = Schemas["ErrorResponse"];
@@ -48,3 +53,36 @@ export const familyAuthMiddleware: Middleware = {
 };
 
 api.use(familyAuthMiddleware);
+
+/** Запросы телефона пожилого: `/api/device/*`, кроме привязки по коду. */
+export function isDeviceRequest(url: string): boolean {
+  const { pathname } = new URL(url, "https://es.invalid");
+  return pathname.startsWith("/api/device/") && !/^\/api\/device\/pair\/?$/.test(pathname);
+}
+
+interface DeviceAuthHooks {
+  getToken: () => string | null;
+  /** 401: токен отозван или стёрт — стереть копии и перейти на `/app/pair`. */
+  onUnauthorized: () => void;
+}
+
+let deviceHooks: DeviceAuthHooks | null = null;
+
+export function setDeviceAuth(value: DeviceAuthHooks | null): void {
+  deviceHooks = value;
+}
+
+export const deviceAuthMiddleware: Middleware = {
+  onRequest({ request }) {
+    if (!deviceHooks || !isDeviceRequest(request.url) || request.headers.has("X-Device-Token")) return undefined;
+    const token = deviceHooks.getToken();
+    if (token) request.headers.set("X-Device-Token", token);
+    return request;
+  },
+  onResponse({ request, response }) {
+    if (response.status === 401 && deviceHooks && isDeviceRequest(request.url)) deviceHooks.onUnauthorized();
+    return undefined;
+  },
+};
+
+api.use(deviceAuthMiddleware);

@@ -6,7 +6,6 @@ import { Privacy } from "@/public/Privacy";
 
 import { NotFound } from "./NotFound";
 import { GuestTestPage } from "./pages";
-import { Placeholder } from "./Placeholder";
 import { RootLayout } from "./RootLayout";
 
 /** Умный редирект `/` до рендера (ТЗ 7.1): без мигания лендинга на телефоне пожилого. */
@@ -66,8 +65,23 @@ export const routes: RouteObject[] = [
           },
         ],
       },
-      // Телефон пожилого — задача 2.7.
-      { path: "/app/*", element: <Placeholder /> },
+      // Телефон пожилого — отдельные чанки.
+      {
+        path: "/app",
+        lazy: () => import("@/elder/ElderShell").then((m) => ({ Component: m.ElderShell })),
+        children: [
+          { path: "pair", lazy: () => import("@/elder/PairPage").then((m) => ({ Component: m.PairPage })) },
+          {
+            lazy: () => import("@/elder/RequireDevice").then((m) => ({ Component: m.RequireDevice })),
+            children: [
+              { index: true, lazy: () => import("@/elder/ElderHome").then((m) => ({ Component: m.ElderHome })) },
+              { path: "setup", lazy: () => import("@/elder/setup/SetupPage").then((m) => ({ Component: m.SetupPage })) },
+              { path: "consent", lazy: () => import("@/elder/ConsentPage").then((m) => ({ Component: m.ConsentPage })) },
+              { path: "*", lazy: () => import("@/elder/ElderSoon").then((m) => ({ Component: m.ElderSoon })) },
+            ],
+          },
+        ],
+      },
       { path: "*", element: <NotFound /> },
     ],
   },

@@ -44,3 +44,24 @@ export function stopSpeech(): void {
   }
   if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 }
+
+/**
+ * Разблокировать звук первым касанием (ТЗ 5.1): браузеры запрещают звук без жеста пользователя.
+ * Тот же `Audio`, что и у `playPhrase`, получает разрешение заранее.
+ */
+export function unlockAudio(): void {
+  try {
+    recording ??= new Audio();
+    recording.muted = true;
+    void recording
+      .play()
+      .catch(() => undefined)
+      .finally(() => {
+        if (!recording) return;
+        recording.pause();
+        recording.muted = false;
+      });
+  } catch {
+    // нет Audio (тесты, старый браузер)
+  }
+}

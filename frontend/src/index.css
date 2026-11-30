@@ -80,6 +80,7 @@
   --spacing-control: 3rem; /* 48 px — кнопки и поля кабинета */
   --spacing-control-small: 2.75rem; /* 44 px — переключатели и шкала */
   --spacing-control-lg: 4.5rem; /* 72 px — главные кнопки и кнопки пожилого */
+  --spacing-tile: 8.75rem; /* 140 px — плитки главного экрана пожилого (ТЗ 5.1) */
 
   --container-clock-test: 40rem;
   --container-clock-figure: 22rem;
