@@ -28,9 +28,16 @@ API_PREFIX = "/api"
 logger = logging.getLogger(__name__)
 
 
+def _without_invite_tokens(record: logging.LogRecord) -> bool:
+    # Uvicorn пишет URL в access log и ASGI scope в режиме trace.
+    return f"{API_PREFIX}/invites/" not in record.getMessage()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.LOG_LEVEL)
+    for logger_name in ("uvicorn.access", "uvicorn.asgi"):
+        logging.getLogger(logger_name).addFilter(_without_invite_tokens)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
