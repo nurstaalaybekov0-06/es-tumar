@@ -426,6 +426,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/questionnaires": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Questionnaires */
+        get: operations["list_questionnaires_api_recipients__rid__questionnaires_get"];
+        put?: never;
+        /**
+         * Create Questionnaire
+         * @description Подсчёт и флаги. Опросники одного подопечного идут по очереди: флаги зависят от предыдущего.
+         */
+        post: operations["create_questionnaire_api_recipients__rid__questionnaires_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/questionnaires/{qid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Questionnaire */
+        get: operations["get_questionnaire_api_questionnaires__qid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Journal */
+        get: operations["list_journal_api_recipients__rid__journal_get"];
+        put?: never;
+        /** Create Journal Entry */
+        post: operations["create_journal_entry_api_recipients__rid__journal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/journal/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Journal Entry
+         * @description Удалить запись может её автор или владелец круга; посторонний получает 404.
+         */
+        delete: operations["delete_journal_entry_api_journal__entry_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -782,6 +858,23 @@ export interface components {
              */
             geofence_state: "unknown" | "inside" | "outside";
         };
+        /**
+         * IadlIn
+         * @description Повседневные дела: 8 областей, по одному ответу на каждую.
+         */
+        IadlIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "iadl8";
+            /** Knows 10 Years */
+            knows_10_years?: boolean | null;
+            /** Answers */
+            answers: {
+                [key: string]: "self" | "light_help" | "full_help" | "not_doing" | "never";
+            };
+        };
         /** InviteAccepted */
         InviteAccepted: {
             /**
@@ -806,6 +899,84 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+        };
+        /**
+         * IqcodeIn
+         * @description Short IQCODE: 16 пунктов, ответ 1–5 или «dk» («не знаю»).
+         *
+         *     Заполняет только тот, кто знает человека больше 10 лет (ТЗ 8.15.1).
+         */
+        IqcodeIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "iqcode16";
+            /** Knows 10 Years */
+            knows_10_years?: boolean | null;
+            /** Answers */
+            answers: {
+                [key: string]: number | "dk";
+            };
+        };
+        /** JournalEntryOut */
+        JournalEntryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "repeats_questions" | "not_recognized" | "got_lost" | "left_stove_gas" | "medication_error" | "lost_things" | "day_night" | "mood_change" | "unusual_behavior" | "fall" | "sudden_confusion" | "other";
+            /** Group */
+            group: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Note */
+            note: string | null;
+            /**
+             * Author
+             * Format: uuid
+             */
+            author: string;
+            /** Author Name */
+            author_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Can Delete */
+            can_delete: boolean;
+        };
+        /** JournalIn */
+        JournalIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "repeats_questions" | "not_recognized" | "got_lost" | "left_stove_gas" | "medication_error" | "lost_things" | "day_night" | "mood_change" | "unusual_behavior" | "fall" | "sudden_confusion" | "other";
+            /** Occurred At */
+            occurred_at?: string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** JournalPage */
+        JournalPage: {
+            /** Items */
+            items: components["schemas"]["JournalEntryOut"][];
+            /** Counts 30D */
+            counts_30d: {
+                [key: string]: number;
+            };
+            /** Next Before */
+            next_before: string | null;
         };
         /** MeOut */
         MeOut: {
@@ -953,6 +1124,89 @@ export interface components {
             digit_order: number[];
             /** Mean Speed */
             mean_speed: number | null;
+        };
+        /** QuestionnaireDetail */
+        QuestionnaireDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "iqcode16" | "iadl8" | "gds15";
+            /**
+             * Respondent
+             * @enum {string}
+             */
+            respondent: "family" | "elder";
+            /** Answered By */
+            answered_by: string | null;
+            /** Answered By Name */
+            answered_by_name: string | null;
+            /** Score */
+            score: number | null;
+            /** Valid */
+            valid: boolean;
+            /** Flags */
+            flags: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Items */
+            items: components["schemas"]["QuestionnaireItem"][];
+            /** Summary */
+            summary: string;
+            /** Notes */
+            notes: string[];
+            /** Worse */
+            worse: string[];
+        };
+        /** QuestionnaireItem */
+        QuestionnaireItem: {
+            /** Key */
+            key: string;
+            /** Text */
+            text: string;
+            /** Answer */
+            answer: number | string;
+        };
+        /** QuestionnaireOut */
+        QuestionnaireOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "iqcode16" | "iadl8" | "gds15";
+            /**
+             * Respondent
+             * @enum {string}
+             */
+            respondent: "family" | "elder";
+            /** Answered By */
+            answered_by: string | null;
+            /** Answered By Name */
+            answered_by_name: string | null;
+            /** Score */
+            score: number | null;
+            /** Valid */
+            valid: boolean;
+            /** Flags */
+            flags: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * RecipientCreate
@@ -2211,6 +2465,206 @@ export interface operations {
             header?: never;
             path: {
                 rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_questionnaires_api_recipients__rid__questionnaires_get: {
+        parameters: {
+            query?: {
+                kind?: ("iqcode16" | "iadl8" | "gds15") | null;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionnaireOut"][];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_questionnaire_api_recipients__rid__questionnaires_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IqcodeIn"] | components["schemas"]["IadlIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionnaireOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_questionnaire_api_questionnaires__qid__get: {
+        parameters: {
+            query?: {
+                lang?: "ru" | "ky";
+            };
+            header?: never;
+            path: {
+                qid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionnaireDetail"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_journal_api_recipients__rid__journal_get: {
+        parameters: {
+            query?: {
+                kind?: ("repeats_questions" | "not_recognized" | "got_lost" | "left_stove_gas" | "medication_error" | "lost_things" | "day_night" | "mood_change" | "unusual_behavior" | "fall" | "sudden_confusion" | "other") | null;
+                limit?: number;
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalPage"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_journal_entry_api_recipients__rid__journal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JournalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntryOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_journal_entry_api_journal__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
             };
             cookie?: never;
         };

@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from app import __version__
 from app.api import dev, device, device_sessions, public
 from app.api.deps import UserRateLimiter
-from app.api.family import account, circle, devices, index, recipients, sessions
+from app.api.family import account, circle, devices, index, observations, recipients, sessions
 from app.config import Settings, get_settings
 from app.db import create_engine, create_sessionmaker
 from app.errors import (
@@ -98,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(device_sessions.router, prefix=API_PREFIX)
     app.include_router(sessions.router, prefix=API_PREFIX)
     app.include_router(index.router, prefix=API_PREFIX)
+    app.include_router(observations.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
     return app
