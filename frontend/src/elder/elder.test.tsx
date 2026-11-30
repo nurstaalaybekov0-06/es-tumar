@@ -89,7 +89,7 @@ describe("оболочка пожилого: токен и 401 (ТЗ 5.2, зад
     expect((fetchMock.mock.calls[0]?.[0] as Request).headers.get("X-Device-Token")).toBe("tok");
     await act(async () => {
       await deviceAuthMiddleware.onResponse?.({
-        request: new Request("https://api.example/api/device/me"),
+        request: (fetchMock.mock.calls[0]?.[0] as Request) ?? new Request(`${window.location.origin}/api/device/me`),
         response: new Response("{}", { status: 401 }),
       } as never);
     });
