@@ -9,10 +9,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Baseline, CareRecipient
+from app.models import CareRecipient
 from app.services.index.store import recompute_day
 
 
@@ -68,13 +67,4 @@ async def refresh_index(
     """Обновить снимки в той же транзакции, закончив расчётом актуальной нормы."""
     await session.flush()
     today = local_day(now, recipient.timezone)
-    for day in sorted(days - {today}):
-        await recompute_day(session, recipient.id, day)
-    current = await recompute_day(session, recipient.id, today)
-    if current is not None:
-        # После исключения сессии для некоторых метрик может больше не хватать результатов.
-        await session.execute(
-            delete(Baseline).where(
-                Baseline.recipient_id == recipient.id, Baseline.metric_key.not_in(current.baselines)
-            )
-        )
+    await recompute_day(session, recipient.id, today, days)

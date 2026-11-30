@@ -10,7 +10,7 @@ from typing import Literal
 
 from app.services.index import registry as reg
 from app.services.index.baseline import Baseline, Observation, baseline_for
-from app.services.index.registry import REGISTRY, Domain
+from app.services.index.registry import REGISTRY, Domain, NormKind
 
 DomainLabel = Literal["normal", "slightly_below", "notably_below"]
 IndexLabel = Literal["green", "yellow", "orange"]
@@ -54,16 +54,21 @@ def _clip(z: float) -> float:
     return max(-reg.Z_CLIP, min(reg.Z_CLIP, z))
 
 
-def _current_value(norm: str, obs: list[Observation], day: date) -> float | None:
+def _current_value(norm: NormKind, obs: list[Observation], day: date) -> float | None:
     if norm == "daily":
         lo = day - timedelta(days=reg.DAILY_MEDIAN_DAYS - 1)
         window = [o.value for o in obs if lo <= o.day <= day]
         return statistics.median(window) if window else None
-    past = [o for o in obs if o.day <= day]
-    if not past:
+    # Хранилище передаёт результаты одного дня в порядке прохождения тестов.
+    last = max((o for o in reversed(obs) if o.day <= day), key=lambda o: o.day, default=None)
+    if last is None:
         return None
-    last = max(past, key=lambda o: o.day)
     return last.value if (day - last.day).days <= reg.MONTHLY_CARRY_DAYS else None
+
+
+def _index_value(z_index: float) -> int:
+    rounded = math.floor(100 + reg.INDEX_POINTS_PER_SD * z_index + 0.5)
+    return max(reg.INDEX_MIN, min(reg.INDEX_MAX, rounded))
 
 
 def compute_snapshot(day: date, observations: dict[str, list[Observation]]) -> Snapshot:
@@ -76,8 +81,8 @@ def compute_snapshot(day: date, observations: dict[str, list[Observation]]) -> S
         if baseline is None:
             continue
         snap.baselines[key] = baseline
-        if baseline.status != "frozen":
-            continue  # в индекс — только метрики с готовой (замороженной) нормой
+        if metric.norm == "monthly" and baseline.status != "frozen":
+            continue
         current = _current_value(metric.norm, obs, day)
         if current is None:
             continue
@@ -92,8 +97,6 @@ def compute_snapshot(day: date, observations: dict[str, list[Observation]]) -> S
     domain_z = {d: statistics.fmean(zs) for d, zs in by_domain.items()}
     snap.domains = {d: {"z": round(z, 3), "label": domain_label(z)} for d, z in domain_z.items()}
     if len(domain_z) >= reg.MIN_DOMAINS:
-        z_index = statistics.fmean(domain_z.values())
-        raw = 100 + reg.INDEX_POINTS_PER_SD * z_index
-        snap.value = int(max(reg.INDEX_MIN, min(reg.INDEX_MAX, math.floor(raw + 0.5))))
+        snap.value = _index_value(statistics.fmean(domain_z.values()))
         snap.baseline_ready = True
     return snap

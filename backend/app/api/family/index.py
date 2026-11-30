@@ -10,7 +10,7 @@ from fastapi import APIRouter, Response
 from app.api.deps import Owner, Session
 from app.errors import not_found
 from app.models import CareRecipient
-from app.services.index.store import recompute_day, reset_baseline, today_for
+from app.services.index.store import reset_baseline
 
 router = APIRouter(prefix="/recipients/{rid}", tags=["index"])
 
@@ -21,12 +21,10 @@ async def baseline_reset(rid: uuid.UUID, owner: Owner, session: Session) -> Resp
 
     Только владелец круга.
     """
-    recipient = await session.get(CareRecipient, rid)
+    # Та же блокировка, что у записи результатов. Момент сброса фиксируем после ожидания.
+    recipient = await session.get(CareRecipient, rid, with_for_update={"key_share": True})
     if recipient is None:
         raise not_found()
-    now = datetime.now(UTC)
-    await reset_baseline(session, recipient, now)
-    await session.commit()
-    await recompute_day(session, rid, today_for(recipient, now))
+    await reset_baseline(session, recipient, datetime.now(UTC))
     await session.commit()
     return Response(status_code=204)
