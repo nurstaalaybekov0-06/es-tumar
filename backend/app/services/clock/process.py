@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-import itertools
+import math
+from bisect import bisect_left
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from app.services.clock import config as cfg
-from app.services.clock.types import PHASES, ClockInput, Finding, Stroke
+from app.services.clock.numbers import NumbersResult, evaluate_numbers, group_glyphs, recognize_glyphs
+from app.services.clock.recognizer import DigitRecognizer
+from app.services.clock.types import PHASES, Circle, ClockInput, EventIn, Finding, Stroke
 
 
 @dataclass
@@ -31,8 +35,45 @@ class ProcessMetrics:
     findings: list[Finding] = field(default_factory=list)
 
 
-def _sec(ms: float) -> float:
-    return round(ms / 1000.0, 2)
+def drawing_order(
+    numbers: NumbersResult,
+    strokes: list[Stroke],
+    events: list[EventIn],
+    circle: Circle,
+    recognizer: DigitRecognizer,
+) -> list[int]:
+    """Восстановить узнаваемые числа в порядке рисования, включая стёртые попытки."""
+    strokes = [s for s in strokes if s.phase == "numbers" and len(s.t)]
+    if not any(s.undone for s in strokes):
+        return numbers.digit_order
+
+    corrections = sorted(e.t for e in events if e.phase == "numbers")
+    attempts: dict[int, list[Stroke]] = defaultdict(list)
+    for stroke in strokes:
+        attempt = bisect_left(corrections, stroke.end_t)
+        # Без события стирания разбираем отменённые штрихи отдельно от итогового рисунка.
+        if attempt < len(corrections) or stroke.undone:
+            attempts[attempt].append(stroke)
+    groups = [
+        group_glyphs(attempt, circle.r) for attempt in attempts.values() if any(s.undone for s in attempt)
+    ]
+    recognize_glyphs([glyph for group in groups for glyph in group], recognizer, circle.r)
+
+    history = []
+    erased_attempts = []
+    for group in groups:
+        for number in evaluate_numbers(group, circle).numbers:
+            ink = [s for glyph in number.glyphs for s in glyph.strokes]
+            if any(s.undone for s in ink):
+                history.append(number)
+                erased_attempts.append({s.order for s in ink})
+    for number in numbers.numbers:
+        # Оставшаяся часть стёртого числа не была написана отдельно.
+        ink_orders = {s.order for glyph in number.glyphs for s in glyph.strokes}
+        if not any(ink_orders <= attempt for attempt in erased_attempts):
+            history.append(number)
+    history.sort(key=lambda n: min((s.start_t, s.order) for g in n.glyphs for s in g.strokes))
+    return [n.n for n in history]
 
 
 def compute_process(
@@ -44,35 +85,41 @@ def compute_process(
     m.clear_count = sum(1 for e in data.events if e.type == "clear")
 
     phases = {p.name: p for p in data.phases}
-    shown = [p.shown_at for p in data.phases]
-    done = [p.done_at for p in data.phases if p.done_at is not None]
-    if shown and done:
-        m.total_time_s = _sec(max(done) - min(shown))
+    ordered_phases = sorted(data.phases, key=lambda p: (p.shown_at, PHASES.index(p.name)))
+    if ordered_phases and (done_at := ordered_phases[-1].done_at) is not None:
+        m.total_time_s = (done_at - ordered_phases[0].shown_at) / 1000.0
 
     drawn = [s for s in strokes if len(s.t) > 0]
+    think_ms = 0.0
     for name in PHASES:
         phase = phases.get(name)
-        if phase is None:
-            continue
-        if phase.done_at is not None:
-            setattr(m, f"{name}_time_s", _sec(phase.done_at - phase.shown_at))
         in_phase = sorted((s for s in drawn if s.phase == name), key=lambda s: s.start_t)
-        if in_phase:
-            setattr(m, f"latency_{name}_s", _sec(max(0.0, in_phase[0].start_t - phase.shown_at)))
-        for prev, cur in itertools.pairwise(in_phase):
-            gap = max(0.0, cur.start_t - prev.end_t)
-            m.think_time_s += gap / 1000.0
+        if phase is not None:
+            if phase.done_at is not None:
+                setattr(m, f"{name}_time_s", (phase.done_at - phase.shown_at) / 1000.0)
+            if in_phase:
+                latency = max(0.0, in_phase[0].start_t - phase.shown_at) / 1000.0
+                setattr(m, f"latency_{name}_s", latency)
+        if not in_phase:
+            continue
+        prev_end = in_phase[0].end_t
+        for cur in in_phase[1:]:
+            gap = max(0.0, cur.start_t - prev_end)
+            think_ms += gap
             if gap / 1000.0 > cfg.LONG_PAUSE_S:
                 m.long_pauses += 1
+            prev_end = max(prev_end, cur.end_t)
 
-    m.ink_time_s = round(sum(max(0.0, s.end_t - s.start_t) for s in drawn) / 1000.0, 2)
-    m.think_time_s = round(m.think_time_s, 2)
-    if m.ink_time_s + m.think_time_s > 0:
-        m.think_ratio = round(m.think_time_s / (m.think_time_s + m.ink_time_s), 3)
+    m.ink_time_s = sum(s.end_t - s.start_t for s in drawn) / 1000.0
+    m.think_time_s = think_ms / 1000.0
+    if (measured_time := m.ink_time_s + m.think_time_s) > 0:
+        m.think_ratio = round(m.think_time_s / measured_time, 3)
     total_len = sum(s.length for s in drawn)
     if m.ink_time_s > 0 and radius > 0:
-        m.mean_speed = round(total_len / radius / m.ink_time_s, 3)
-    m.anchoring = any(n in cfg.ANCHOR_NUMBERS for n in digit_order[: cfg.ANCHOR_FIRST_N])
+        speed = (total_len / m.ink_time_s) / radius
+        if math.isfinite(speed):
+            m.mean_speed = round(speed, 3)
+    m.anchoring = cfg.ANCHOR_NUMBERS.issubset(digit_order[: cfg.ANCHOR_FIRST_N])
 
     if m.latency_hands_s is not None and m.latency_hands_s > cfg.PROCESS_LONG_HANDS_LATENCY_S:
         m.findings.append(

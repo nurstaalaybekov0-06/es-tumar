@@ -75,7 +75,7 @@ class NumbersResult:
     extras_count: int = 0
     invalid: list[BBox] = field(default_factory=list)  # одинокий «0» и прочие недопустимые
     unrecognized: list[BBox] = field(default_factory=list)
-    unreadable_count: int = 0
+    unreadable: list[BBox] = field(default_factory=list)
     misplaced_minor: list[int] = field(default_factory=list)
     misplaced_gross: list[int] = field(default_factory=list)
     outside: list[int] = field(default_factory=list)
@@ -88,6 +88,10 @@ class NumbersResult:
     @property
     def digit_order(self) -> list[int]:
         return [num.n for num in sorted(self.numbers, key=lambda x: x.first_t)]
+
+    @property
+    def unreadable_count(self) -> int:
+        return len(self.unreadable)
 
 
 # --- глифы --------------------------------------------------------------------------------------
@@ -147,12 +151,8 @@ def _apply_probs(glyph: Glyph, probs: np.ndarray) -> None:
     glyph.conf = float(probs[glyph.digit])
 
 
-def recognize_glyphs(glyphs: list[Glyph], recognizer: DigitRecognizer) -> None:
-    """Распознать все кандидаты одним батчем (крупные глифы — не цифры, в CNN не идут)."""
-    _recognize_glyphs(glyphs, recognizer)
-
-
-def _recognize_glyphs(glyphs: list[Glyph], recognizer: DigitRecognizer, radius: float | None = None) -> None:
+def recognize_glyphs(glyphs: list[Glyph], recognizer: DigitRecognizer, radius: float | None = None) -> None:
+    """Распознать кандидаты одним батчем, включая части слитных цифр при заданном радиусе."""
     candidates = [g for g in glyphs if g.status != "unrecognized"]
     if not candidates:
         return
@@ -404,7 +404,7 @@ def evaluate_numbers(glyphs: list[Glyph], circle: Circle) -> NumbersResult:
     res.duplicates = sorted(n for n, c in counts.items() if c > 1)
     res.invalid = [g.bbox for g in invalid]
     res.unrecognized = [g.bbox for g in glyphs if g.status == "unrecognized"]
-    res.unreadable_count = sum(1 for g in glyphs if g.status == "unreadable")
+    res.unreadable = [g.bbox for g in glyphs if g.status == "unreadable"]
     res.extras_count = len(res.invalid) + len(res.unrecognized)
 
     minor, gross, outside, center_crowded = set(), set(), set(), set()
@@ -490,5 +490,5 @@ def score_numbers(
 ) -> tuple[NumbersResult, list[Glyph]]:
     """Полный шаг B для штрихов этапа `numbers`. Глифы возвращаются для повторной оценки с другим центром."""
     glyphs = group_glyphs(active(strokes, "numbers"), circle.r)
-    _recognize_glyphs(glyphs, recognizer, circle.r)
+    recognize_glyphs(glyphs, recognizer, circle.r)
     return evaluate_numbers(glyphs, circle), glyphs
