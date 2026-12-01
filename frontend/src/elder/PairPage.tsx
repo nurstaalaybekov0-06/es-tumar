@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { api } from "@/api/client";
-import { setLanguage } from "@/i18n";
 import { deviceToken } from "@/lib/deviceToken";
 
 import { ElderLayout } from "./ElderLayout";
@@ -19,7 +18,7 @@ function initialDigits(code: string | null): string[] {
 
 /** `/app/pair` (ТЗ 4.3): 6 больших полей, код из QR (`?code=`), затем настройка телефона. */
 export function PairPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [digits, setDigits] = useState(() => initialDigits(params.get("code")));
@@ -77,7 +76,7 @@ export function PairPage() {
         setError(t(status === 429 ? "elder.pair.rateLimited" : status === 400 || status === 422 ? "elder.pair.invalid" : "elder.pair.network"));
         return;
       }
-      await setLanguage(data.recipient.locale);
+      await i18n.changeLanguage(data.recipient.locale);
       await deviceToken.save(data.device_token);
       navigate("/app/setup", { replace: true });
     } catch {

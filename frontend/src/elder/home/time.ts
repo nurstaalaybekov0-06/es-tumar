@@ -9,19 +9,18 @@ export function partOfDay(hour: number): PartOfDay {
   return "night";
 }
 
-function intlLocale(lang: string): string {
-  return lang === "ky" ? "ky-KG" : "ru-RU";
-}
-
 export function localClock(now: Date, timeZone: string): { hour: number; minute: number; text: string } {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23", numberingSystem: "latn",
+  }).formatToParts(now);
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
   const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
   return { hour, minute, text: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
 }
 
 export function localDate(now: Date, timeZone: string, lang: string): string {
-  return new Intl.DateTimeFormat(intlLocale(lang), { timeZone, weekday: "long", day: "numeric", month: "long" }).format(now);
+  const locales = lang === "ky" ? ["ky-KG", "ru-RU", "en-GB"] : ["ru-RU", "en-GB"];
+  return new Intl.DateTimeFormat(locales, { timeZone, weekday: "long", day: "numeric", month: "long" }).format(now);
 }
 
 export function safeTimeZone(timeZone: string | undefined): string {
