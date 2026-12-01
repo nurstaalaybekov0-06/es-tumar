@@ -21,6 +21,7 @@ export const RECALL_SETS: readonly RecallSet[] = [
 
 export const RECALL_PICK = 3;
 export const MEMORIZE_MS = 8000;
+export const MIN_RECALL_DELAY_MS = 3 * 60_000; // ТЗ 8.2, интервал после запоминания.
 
 export function recallSet(checkNumber: number): RecallSet {
   return RECALL_SETS[((checkNumber % RECALL_SETS.length) + RECALL_SETS.length) % RECALL_SETS.length]!;
@@ -37,9 +38,4 @@ export function recallGrid(set: RecallSet, random: () => number = Math.random): 
 
 export function recallMetrics(selected: readonly string[], set: RecallSet, durationMs: number) {
   return { hits: selected.filter((s) => set.targets.includes(s)).length, duration_ms: Math.max(1, Math.round(durationMs)) };
-}
-
-/** Номер проверки на этом телефоне (для чередования наборов). */
-export function checkNumberKey(recipientId: string): string {
-  return `es.checks.${recipientId}`;
 }

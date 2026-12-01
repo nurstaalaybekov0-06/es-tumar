@@ -2,6 +2,7 @@ import "@/i18n";
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { playPhrase, stopSpeech } from "@/lib/voice";
@@ -88,6 +89,20 @@ describe("ClockTestFlow (ТЗ 8.1.2)", () => {
       ["hands", true],
     ]);
     expect(input.events?.map((e) => e.type)).toEqual(["undo"]);
+  });
+
+  it("в проверке есть «Домой», прогресс, крупные кнопки и озвучка первого этапа", () => {
+    render(<MemoryRouter><ClockTestFlow onComplete={vi.fn()} elderProgress={<p role="status">Шаг 4 из 5</p>} /></MemoryRouter>);
+    expect(screen.getByText("Шаг 4 из 5")).toBeInTheDocument();
+    const home = screen.getByRole("link", { name: "Домой" });
+    expect(home).toHaveAttribute("href", "/app");
+    for (const control of [home, ...screen.getAllByRole("button")]) {
+      expect(control).toHaveClass("min-h-control-lg");
+    }
+    expect(screen.getByRole("heading")).toHaveClass("text-elder-h");
+    act(() => vi.advanceTimersByTime(1));
+    expect(playPhrase).toHaveBeenCalledTimes(1);
+    expect(playPhrase).toHaveBeenCalledWith("clock_contour", expect.any(String), "ru");
   });
 
   it("на время теста страница не прокручивается и не масштабируется", () => {

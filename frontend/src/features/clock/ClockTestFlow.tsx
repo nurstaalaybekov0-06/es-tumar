@@ -1,9 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { BigButton, BigLink } from "@/elder/ui/BigButton";
 import { isLanguage } from "@/i18n";
 import { playPhrase, stopSpeech } from "@/lib/voice";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 
 import { ClockCanvas } from "./ClockCanvas";
 import { INACTIVITY_CHECK_MS, INACTIVITY_HINT_MS } from "./config";
@@ -31,8 +33,17 @@ function useCanvasSide() {
   return { areaRef, side };
 }
 
+function ClockButton({ elder, variant, size, ...props }: ComponentProps<typeof Button> & { elder: boolean }) {
+  if (elder) return <BigButton variant={variant === undefined ? "primary" : "neutral"} {...props} />;
+  return <Button variant={variant} size={size} {...props} />;
+}
+
 /** Трёхэтапный тест: круг → цифры → стрелки (ТЗ 8.1.2). */
-export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) => void }) {
+export function ClockTestFlow({ onComplete, elderProgress }: {
+  onComplete: (input: ClockInput) => void;
+  elderProgress?: ReactNode;
+}) {
+  const elder = elderProgress != null;
   const { t, i18n } = useTranslation();
   const lang = isLanguage(i18n.language) ? i18n.language : "ru";
   const { recorder, version, undo, clear, nextPhase, refresh } = useStrokeRecorder();
@@ -53,6 +64,15 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
   useLayoutEffect(() => {
     headingRef.current?.focus();
   }, [phase]);
+
+  useEffect(() => {
+    if (!elder) return;
+    const timer = window.setTimeout(() => void playPhrase(`clock_${phase}`, instruction, lang), 0);
+    return () => {
+      window.clearTimeout(timer);
+      stopSpeech();
+    };
+  }, [elder, instruction, lang, phase]);
 
   useEffect(() => {
     let timer: number;
@@ -94,7 +114,7 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
     if (nextPhase()) {
       stopSpeech();
       onComplete(recorder.serialize());
-    } else {
+    } else if (!elder) {
       const next = recorder.phase;
       void playPhrase(`clock_${next}`, t(`clock.${next}`), lang);
     }
@@ -112,27 +132,41 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
     }
   };
 
+  const repeat = (
+    <ClockButton
+      elder={elder}
+      variant="quiet"
+      className={elder ? "px-2 text-elder" : "col-start-2 row-start-1"}
+      onClick={() => {
+        markActivity();
+        void playPhrase(`clock_${phase}`, instruction, lang);
+      }}
+    >
+      <span aria-hidden="true">🔊</span>
+      {t("elder.repeat")}
+    </ClockButton>
+  );
+
   // При подсказке или длинной инструкции холст занимает оставшееся место.
   return (
-    <main className="mx-auto flex h-dvh max-w-clock-test flex-col gap-2 px-4 py-3">
-      <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-3">
-        <p className="text-sm font-semibold text-ink-muted">{t("clock.phaseOf", { n: phaseIndex + 1 })}</p>
-        <h1 ref={headingRef} tabIndex={-1} className="col-span-2 row-start-2 text-lg leading-snug font-semibold sm:text-xl">
+    <main className={cn("mx-auto flex h-dvh max-w-clock-test flex-col py-3", elder ? "gap-3 bg-paper px-3 text-elder" : "gap-2 px-4")}>
+      {elder && (
+        <>
+          <div className="grid shrink-0 grid-cols-2 gap-4">
+            <BigLink to="/app" variant="neutral" className="px-2 text-elder">{t("elder.home")}</BigLink>
+            {repeat}
+          </div>
+          {elderProgress}
+        </>
+      )}
+      <header className={cn("grid shrink-0 items-center", elder ? "gap-4" : "grid-cols-[1fr_auto] gap-x-3")}>
+        <p className={cn("font-semibold text-ink-muted", !elder && "text-sm")}>{t("clock.phaseOf", { n: phaseIndex + 1 })}</p>
+        <h1 ref={headingRef} tabIndex={-1} className={cn("font-semibold", elder ? "text-elder-h" : "col-span-2 row-start-2 text-lg leading-snug sm:text-xl")}>
           {instruction}
         </h1>
-        <Button
-          variant="quiet"
-          className="col-start-2 row-start-1"
-          onClick={() => {
-            markActivity();
-            void playPhrase(`clock_${phase}`, instruction, lang);
-          }}
-        >
-          <span aria-hidden="true">🔊</span>
-          {t("elder.repeat")}
-        </Button>
+        {!elder && repeat}
       </header>
-      <div role="status" className={hint || recorder.limitReached ? "shrink-0 space-y-1 text-sm" : "sr-only"}>
+      <div role="status" className={hint || recorder.limitReached ? cn("shrink-0 space-y-1", !elder && "text-sm") : "sr-only"}>
         {hint && (
           <p className="rounded-md border border-apricot bg-apricot-soft px-3 py-2">
             {t("clock.inactivityHint", { instruction })}
@@ -153,12 +187,14 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
         />
       </div>
       <div className="grid shrink-0 grid-cols-2 gap-4">
-        <Button size="lg" className="col-span-2" onClick={onDone}>
+        <ClockButton elder={elder} size="lg" className="col-span-2" onClick={onDone}>
           {t("clock.done")}
-        </Button>
-        <Button
+        </ClockButton>
+        <ClockButton
+          elder={elder}
           variant="neutral"
           size="compact"
+          className={elder ? "min-w-0 wrap-anywhere px-2 text-elder" : undefined}
           onClick={() => {
             undo();
             setHint(false);
@@ -166,10 +202,12 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
           disabled={!hasStrokes}
         >
           {t("clock.undo")}
-        </Button>
-        <Button
+        </ClockButton>
+        <ClockButton
+          elder={elder}
           variant="neutral"
           size="compact"
+          className={elder ? "min-w-0 wrap-anywhere px-2 text-elder" : undefined}
           onClick={() => {
             clear();
             setHint(false);
@@ -177,7 +215,7 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
           disabled={!hasStrokes}
         >
           {t("clock.restartPhase")}
-        </Button>
+        </ClockButton>
       </div>
       <dialog
         ref={dialogRef}
@@ -190,12 +228,13 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
         }}
         className="fixed inset-4 m-auto w-auto max-w-sm rounded-md border-2 border-control-line bg-paper p-4 text-ink shadow-overlay backdrop:bg-ink/40"
       >
-        <p id={confirmTitleId} className="text-lg font-semibold">{t("clock.emptyConfirm")}</p>
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          <Button variant="neutral" size="compact" onClick={closeConfirmation}>
+        <p id={confirmTitleId} className={cn("font-semibold", elder ? "text-elder" : "text-lg")}>{t("clock.emptyConfirm")}</p>
+        <div className={cn("mt-4 grid", elder ? "gap-4" : "grid-cols-2 gap-3")}>
+          <ClockButton elder={elder} variant="neutral" size="compact" onClick={closeConfirmation}>
             {t("clock.emptyNo")}
-          </Button>
-          <Button
+          </ClockButton>
+          <ClockButton
+            elder={elder}
             size="compact"
             onClick={() => {
               closeConfirmation();
@@ -203,7 +242,7 @@ export function ClockTestFlow({ onComplete }: { onComplete: (input: ClockInput) 
             }}
           >
             {t("clock.emptyYes")}
-          </Button>
+          </ClockButton>
         </div>
       </dialog>
     </main>

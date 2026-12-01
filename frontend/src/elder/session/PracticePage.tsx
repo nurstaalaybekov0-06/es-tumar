@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import type { Schemas } from "@/api/client";
 
 import { AssistedGate } from "../check/AssistedGate";
-import { WellbeingCheck, type WellbeingContext } from "../check/WellbeingCheck";
+import { SpokenHeading } from "../check/SpokenHeading";
+import { WellbeingCheck } from "../check/WellbeingCheck";
 import { ElderLayout } from "../ElderLayout";
 import { GameRunner, type DailyGame } from "../games/GameRunner";
 import { layoutOfDay } from "../games/trail";
@@ -13,48 +14,43 @@ import { localIsoDate, safeTimeZone } from "../home/time";
 import { BigButton } from "../ui/BigButton";
 import { useDeviceMe } from "../useDeviceMe";
 import { saveGame } from "./api";
-import { ProgressDots, SessionUnavailable, StartError } from "./SessionParts";
+import { ProgressDots, SessionError, SessionFinish, SessionUnavailable } from "./SessionParts";
 import { DAILY_GAMES, practiceSteps, progressSteps } from "./steps";
-import { useSessionRun } from "./useSessionRun";
+import { useSessionRun, useSessionStart, useSessionStep } from "./useSessionRun";
 
 /** `/app/practice` — ежедневное занятие (ТЗ 8.5, `kind=daily`). */
 export function PracticePage() {
   const me = useDeviceMe();
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <PracticeFlow me={me.data} />;
+  return <PracticeFlow key={`${me.data.id}:${me.data.support_level}`} me={me.data} />;
 }
 
 export function PracticeFlow({ me }: { me: Schemas["DeviceMe"] }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const steps = useMemo(() => practiceSteps(me.support_level), [me.support_level]);
+  const [steps] = useState(() => practiceSteps(me.support_level));
   const { start, complete, finish } = useSessionRun("daily");
-  const [index, setIndex] = useState(0);
+  const { step, advance } = useSessionStep(steps);
   const [assisted, setAssisted] = useState(false);
-  const [failedContext, setFailedContext] = useState<WellbeingContext | null>(null);
-  const layoutId = useMemo(() => layoutOfDay(me.id, localIsoDate(new Date(), safeTimeZone(me.timezone))), [me.id, me.timezone]);
-  const next = useCallback(() => setIndex((i) => i + 1), []);
-  const step = steps?.[index];
+  const { begin, starting, failedContext } = useSessionStart(start, assisted, advance);
+  const [layoutId, setLayoutId] = useState(0);
+  const gameHeading = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (step === "done" && steps) void finish(steps);
-  }, [finish, step, steps]);
+  const close = useCallback(() => steps ? finish(steps) : Promise.resolve(), [finish, steps]);
+  useEffect(() => () => {
+    // Браузерная кнопка «Назад» тоже должна сохранить завершённые игры.
+    void close().catch(() => undefined);
+  }, [close]);
+  useLayoutEffect(() => {
+    const heading = gameHeading.current?.querySelector("h1");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus();
+  }, [step]);
 
   if (!steps || !step) return <SessionUnavailable />;
 
-  const begin = async (context: WellbeingContext) => {
-    try {
-      setFailedContext(null);
-      if (!(await start(context, assisted))) return;
-      complete("wellbeing");
-      next();
-    } catch {
-      setFailedContext(context);
-    }
-  };
-  // «Выйти»: результаты завершённых игр уже отправлены, сессия закрывается с пропуском остальных (ТЗ 8.5).
   const exit = () => {
-    void finish(steps);
+    void close().catch(() => undefined);
     void navigate("/app");
   };
 
@@ -68,35 +64,39 @@ export function PracticeFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <AssistedGate
           kind="daily"
           onChoose={(value) => {
-            setAssisted(value);
-            next();
+            if (advance()) setAssisted(value);
           }}
         />
       )}
       {step === "intro" && (
         <section className="flex flex-col gap-6">
-          <h1 className="text-elder-h font-semibold">{t("games.practiceIntro")}</h1>
-          <BigButton onClick={next}>{t("session.start")}</BigButton>
+          <SpokenHeading phrase="practice_intro" text={t("games.practiceIntro")} />
+          <BigButton onClick={advance}>{t("session.start")}</BigButton>
         </section>
       )}
       {step === "wellbeing" &&
         (failedContext ? (
-          <StartError onRetry={() => void begin(failedContext)} />
+          <SessionError onRetry={() => void begin(failedContext)} />
         ) : (
-          <WellbeingCheck mode="daily" wearsGlasses={me.wears_glasses} hearingAid={me.hearing_aid} onDone={(c) => void begin(c)} />
+          <WellbeingCheck mode="daily" wearsGlasses={me.wears_glasses} hearingAid={me.hearing_aid} disabled={starting} onDone={(c) => void begin(c)} />
         ))}
       {game && (
-        <GameRunner
-          key={game}
-          game={game}
-          layoutId={layoutId}
-          onFinish={(result) => {
-            complete(game, (id) => saveGame(game, id, result));
-            next();
-          }}
-        />
+        <div ref={gameHeading}>
+          <GameRunner
+            key={game}
+            game={game}
+            layoutId={layoutId}
+            onFinish={(result) => {
+              if (!complete(game, (id) => saveGame(game, id, result))) return;
+              if (game === "pairs") {
+                setLayoutId(layoutOfDay(me.id, localIsoDate(new Date(), safeTimeZone(me.timezone))));
+              }
+              advance();
+            }}
+          />
+        </div>
       )}
-      {step === "done" && <h1 className="text-elder-h font-semibold">{t("games.seeYouTomorrow")}</h1>}
+      {step === "done" && <SessionFinish close={close} thanks={t("games.seeYouTomorrow")} />}
     </ElderLayout>
   );
 }

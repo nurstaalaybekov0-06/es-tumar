@@ -3395,6 +3395,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Обязательные шаги проверки не сохранены */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Тело запроса больше 1 МБ */
             413: {
                 headers: {

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router";
 
 import { elderButtonClass, type ElderSize, type ElderVariant } from "./elderButtonClass";
@@ -9,7 +9,7 @@ export function BigButton({
   className,
   type = "button",
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ElderVariant; size?: ElderSize; children: ReactNode }) {
+}: ComponentPropsWithRef<"button"> & { variant?: ElderVariant; size?: ElderSize; children: ReactNode }) {
   return <button type={type} className={elderButtonClass(variant, className, size)} {...rest} />;
 }
 

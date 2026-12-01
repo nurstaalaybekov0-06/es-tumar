@@ -6,7 +6,7 @@ import { cn } from "@/ui/cn";
 
 import { ElderLanguageSwitch } from "./ElderLanguageSwitch";
 import { ElderLayout } from "./ElderLayout";
-import { localClock, localDate, partOfDay, safeTimeZone } from "./home/time";
+import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
 import { BigLink } from "./ui/BigButton";
 import { CallIcon, HomeIcon, PracticeIcon, WhoIcon } from "./ui/icons";
 import { Tile } from "./ui/Tile";
@@ -63,13 +63,22 @@ export function ElderHome() {
     void api.POST("/api/device/heartbeat", { body: { client_ts: new Date().toISOString() } }).catch(() => undefined);
   }, []);
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <HomeScreen me={me.data} />;
+  return <HomeScreen me={me.data} profileUpdatedAt={me.dataUpdatedAt} refreshProfile={me.refetch} />;
 }
 
-export function HomeScreen({ me }: { me: Me }) {
+export function HomeScreen({ me, profileUpdatedAt, refreshProfile }: {
+  me: Me;
+  profileUpdatedAt?: number;
+  refreshProfile?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const zone = safeTimeZone(me.timezone);
+  const today = localIsoDate(now, zone);
+  const profileDay = profileUpdatedAt ? localIsoDate(new Date(profileUpdatedAt), zone) : null;
+  useEffect(() => {
+    if (profileDay && profileDay !== today) refreshProfile?.();
+  }, [profileDay, refreshProfile, today]);
   const clock = localClock(now, zone);
   const level = me.support_level;
   const simple = level === "supervised";

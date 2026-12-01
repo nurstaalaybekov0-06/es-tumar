@@ -20,7 +20,7 @@ from app.services.clock.recognizer import LabelHintRecognizer
 from app.services.dashboard import remaining_daily_sessions
 from tests.api.conftest import client_for
 from tests.api.test_recipients import FakeStorage, add_member, sql
-from tests.api.test_sessions import attempt, device_for, drawing_for
+from tests.api.test_sessions import SCREENING_STEPS, attempt, device_for, drawing_for, save_screening_games
 from tests.auth import auth_header, verifier
 from tests.conftest import make_settings
 
@@ -454,7 +454,8 @@ async def test_request_test(env) -> None:
         await c.post("/api/device/sessions", headers=device, json={"kind": "screening", "context": {}})
     ).json()["session_id"]
     finish = f"/api/device/sessions/{sid}/finish"
-    assert (await c.post(finish, headers=device, json={"steps": {}})).status_code == 204
+    await save_screening_games(c, device, sid)
+    assert (await c.post(finish, headers=device, json={"steps": SCREENING_STEPS})).status_code == 204
     assert (await get(c, f"/recipients/{rid}/overview"))["next_check_in_days"] == 28
     assert (await c.get("/api/device/me", headers=device)).json()["test_due"] is False
 
@@ -477,7 +478,11 @@ async def test_request_test(env) -> None:
         started = await c.post("/api/device/sessions", headers=device, json={"kind": kind, "context": {}})
         assert started.status_code == 201, started.text
         sid = started.json()["session_id"]
-        finished = await c.post(f"/api/device/sessions/{sid}/finish", headers=device, json={"steps": {}})
+        report = {}
+        if kind == "screening":
+            await save_screening_games(c, device, sid)
+            report = SCREENING_STEPS
+        finished = await c.post(f"/api/device/sessions/{sid}/finish", headers=device, json={"steps": report})
         assert finished.status_code == 204
         assert (await c.get("/api/device/me", headers=device)).json()["test_due"] is due_after
     overview = await get(c, f"/recipients/{rid}/overview")

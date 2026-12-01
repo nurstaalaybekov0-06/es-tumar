@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode, type ReactNode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
 
+import { MIN_RECALL_DELAY_MS } from "../check/recall";
+import { layoutOfDay } from "../games/trail";
 import { CheckFlow } from "./CheckPage";
 import { PracticeFlow } from "./PracticePage";
 
@@ -15,26 +17,34 @@ vi.mock("@/api/client", async (importOriginal) => ({ ...(await importOriginal<ob
 vi.mock("@/lib/voice", () => ({ playPhrase: vi.fn(() => Promise.resolve(true)), stopSpeech: vi.fn() }));
 // Игры, часы, запоминание и ориентация проверены в своих тестах (3.6, 3.7, 2.x) — здесь только порядок шагов и отправки.
 vi.mock("../games/GameRunner", () => ({
-  GameRunner: ({ game, onFinish }: { game: string; onFinish: (r: unknown) => void }) => (
-    <button type="button" onClick={() => onFinish({ metrics: { game }, startedAt: new Date(), finishedAt: new Date() })}>
+  GameRunner: ({ game, layoutId, onFinish }: { game: string; layoutId: number; onFinish: (r: unknown) => void }) => (
+    <button type="button" data-layout={layoutId} onClick={() => {
+      const result = { metrics: { game }, startedAt: new Date(), finishedAt: new Date() };
+      onFinish(result);
+      onFinish(result); // Повтор из дочерней игры до следующего рендера.
+    }}>
       {`игра ${game}`}
     </button>
   ),
 }));
 vi.mock("@/features/clock/ClockTestFlow", () => ({
-  ClockTestFlow: ({ onComplete }: { onComplete: (input: object) => void }) => (
-    <button type="button" onClick={() => onComplete({ strokes: [] })}>часы</button>
+  ClockTestFlow: ({ elderProgress, onComplete }: { elderProgress: ReactNode; onComplete: (input: object) => void }) => (
+    <>
+      {elderProgress}
+      <button type="button" onClick={() => onComplete({ strokes: [] })}>часы</button>
+    </>
   ),
 }));
+const timing = () => ({ startedAt: new Date(), finishedAt: new Date() });
 vi.mock("../check/RecallGame", () => ({
   RecallMemorize: ({ onDone }: { onDone: () => void }) => <button type="button" onClick={onDone}>запомнил</button>,
-  RecallChoose: ({ onDone }: { onDone: (m: object) => void }) => (
-    <button type="button" onClick={() => onDone({ hits: 2, duration_ms: 4000 })}>вспомнил</button>
+  RecallChoose: ({ onDone }: { onDone: (m: object, time: ReturnType<typeof timing>) => void }) => (
+    <button type="button" onClick={() => onDone({ hits: 2, duration_ms: 4000 }, timing())}>вспомнил</button>
   ),
 }));
 vi.mock("../check/OrientationTest", () => ({
-  OrientationTest: ({ onDone }: { onDone: (m: object) => void }) => (
-    <button type="button" onClick={() => onDone({ score: 5, wrong: [], answer_ms: [1, 1, 1, 1, 1] })}>ориентация</button>
+  OrientationTest: ({ onDone }: { onDone: (m: object, time: ReturnType<typeof timing>) => void }) => (
+    <button type="button" onClick={() => onDone({ score: 5, wrong: [], answer_ms: [1, 1, 1, 1, 1] }, timing())}>ориентация</button>
   ),
 }));
 
@@ -47,7 +57,13 @@ const ME: Schemas["DeviceMe"] = {
 };
 
 const ok = (data: unknown = {}) => ({ data, error: undefined, response: new Response(null, { status: 201 }) });
-const fail = (status: number) => ({ data: undefined, error: { code: "X", message: "x" }, response: new Response(null, { status }) });
+const fail = (status: number, code = "X") => ({ data: undefined, error: { code, message: "x" }, response: new Response(null, { status }) });
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 let clockReply: () => unknown = () => ok();
 
 beforeEach(async () => {
@@ -72,9 +88,11 @@ function show(element: ReactNode, path: string) {
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
   );
   return router;
 }
@@ -92,6 +110,8 @@ describe("ежедневное занятие /app/practice (ТЗ 8.5)", () => {
     expect(screen.getByRole("heading", { name: "Сегодняшнее занятие — 5 минут" })).toBeInTheDocument();
     click("Начать");
     expect(dots()).toEqual(["current", "todo", "todo", "todo"]);
+    expect(screen.getByRole("status")).toHaveTextContent("Шаг 1 из 4");
+    expect(screen.getByRole("heading", { name: "Как вы себя чувствуете сегодня?" })).toHaveFocus();
     click(/Хорошо/);
     await screen.findByRole("button", { name: "игра sequence" });
     expect(bodyOf("/api/device/sessions")[0]).toMatchObject({ kind: "daily", context: { feeling: "good" }, assisted: false });
@@ -99,7 +119,7 @@ describe("ежедневное занятие /app/practice (ТЗ 8.5)", () => {
     click("игра sequence");
     click("игра pairs");
     click("игра trail");
-    expect(screen.getByRole("heading", { name: "Спасибо! До завтра" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Спасибо! До завтра" })).toBeInTheDocument();
     await waitFor(() => expect(finishBody()).toBeDefined());
     expect(bodyOf("/api/device/games").map((b) => [b?.game, b?.session_id])).toEqual([
       ["sequence", "s1"], ["pairs", "s1"], ["trail", "s1"],
@@ -120,6 +140,55 @@ describe("ежедневное занятие /app/practice (ТЗ 8.5)", () => {
     await waitFor(() => expect(finishBody()).toBeDefined());
     expect(bodyOf("/api/device/games").map((b) => b?.game)).toEqual(["sequence"]);
     expect(finishBody()).toEqual({ steps: { wellbeing: "done", sequence: "done", pairs: "skipped", trail: "skipped" } });
+  });
+
+  it("выход во время создания занятия ждёт session_id, двойной ответ не создаёт вторую сессию", async () => {
+    const pending = deferred<ReturnType<typeof ok>>();
+    post.mockImplementationOnce(() => pending.promise);
+    const router = show(<PracticeFlow me={ME} />, "/app/practice");
+    click("Начать");
+    click(/Хорошо/);
+    expect(screen.getByRole("button", { name: /Плохо/ })).toBeDisabled();
+    click(/Плохо/);
+    click("Выйти");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/app"));
+    expect(calls().map(([path]) => path)).toEqual(["/api/device/sessions"]);
+    await act(async () => pending.resolve(ok({ session_id: "s1" })));
+    await waitFor(() => expect(finishBody()).toEqual({
+      steps: { wellbeing: "done", sequence: "skipped", pairs: "skipped", trail: "skipped" },
+    }));
+    expect(bodyOf("/api/device/sessions/{session_id}/finish")).toHaveLength(1);
+  });
+
+  it("уход через «Домой» ждёт сохранения игры и отправляет finish один раз", async () => {
+    const pending = deferred<ReturnType<typeof ok>>();
+    post.mockImplementation(async (path: string) => {
+      if (path === "/api/device/sessions") return ok({ session_id: "s1" });
+      return path === "/api/device/games" ? pending.promise : ok();
+    });
+    const router = show(<PracticeFlow me={ME} />, "/app/practice");
+    click("Начать");
+    click(/Хорошо/);
+    fireEvent.click(await screen.findByRole("button", { name: "игра sequence" }));
+    click("Домой");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/app"));
+    expect(finishBody()).toBeUndefined();
+    await act(async () => pending.resolve(ok()));
+    expect(finishBody()?.steps).toMatchObject({ sequence: "done" });
+    expect(bodyOf("/api/device/games")).toHaveLength(1);
+    expect(bodyOf("/api/device/sessions/{session_id}/finish")).toHaveLength(1);
+  });
+
+  it("раскладка trail берётся в местный день выхода на шаг", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T17:59:59Z"));
+    show(<PracticeFlow me={ME} />, "/app/practice");
+    click("Начать");
+    click(/Хорошо/);
+    fireEvent.click(await screen.findByRole("button", { name: "игра sequence" }));
+    vi.setSystemTime(new Date("2026-12-01T18:00:00Z"));
+    click("игра pairs");
+    expect(screen.getByRole("button", { name: "игра trail" })).toHaveAttribute("data-layout", String(layoutOfDay(ME.id, "2026-12-02")));
   });
 
   it("«Выйти» до начала — без сессии", async () => {
@@ -167,20 +236,23 @@ describe("ежедневное занятие /app/practice (ТЗ 8.5)", () => {
 
 describe("ежемесячная проверка /app/check (ТЗ 8.5)", () => {
   async function passCheck() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
     click("Начать");
     click(/Хорошо/);
     click("Да"); // хорошо спали
     fireEvent.click(await screen.findByRole("button", { name: "запомнил" }));
     click("ориентация");
+    vi.setSystemTime(new Date(Date.now() + MIN_RECALL_DELAY_MS));
     click("часы");
-    click("вспомнил");
+    fireEvent.click(await screen.findByRole("button", { name: "вспомнил" }));
   }
 
   it("шаги 1–9 по порядку; речь и настроение пропущены до фазы 7; в конце только «Спасибо»", async () => {
     show(<CheckFlow me={ME} />, "/app/check");
     expect(screen.getByRole("heading", { name: "Несколько простых заданий, около 8 минут" })).toBeInTheDocument();
     await passCheck();
-    expect(screen.getByRole("heading", { name: "Спасибо! Вы молодец!" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Спасибо! Вы молодец!" })).toBeInTheDocument();
     await waitFor(() => expect(finishBody()).toBeDefined());
     expect(calls().map(([path]) => path)).toEqual([
       "/api/device/sessions",
@@ -223,11 +295,63 @@ describe("ежемесячная проверка /app/check (ТЗ 8.5)", () => 
   });
 
   it("тест часов без модели (503) — шаг пропущен, проверка продолжается (QUESTION-14)", async () => {
-    clockReply = () => fail(503);
+    clockReply = () => fail(503, "RECOGNIZER_UNAVAILABLE");
     show(<CheckFlow me={ME} />, "/app/check");
     await passCheck();
     await waitFor(() => expect(finishBody()).toBeDefined());
     expect(finishBody()?.steps).toMatchObject({ clock: "skipped", recall: "done" });
+  });
+
+  it("вспоминание появляется через три минуты после запоминания", async () => {
+    show(<CheckFlow me={ME} />, "/app/check");
+    click("Начать");
+    click(/Хорошо/);
+    click("Да");
+    const memorized = await screen.findByRole("button", { name: "запомнил" });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    fireEvent.click(memorized);
+    click("ориентация");
+    click("часы");
+    expect(screen.getByRole("heading", { name: /Немного отдохните/ })).toHaveFocus();
+    act(() => vi.advanceTimersByTime(MIN_RECALL_DELAY_MS - 1));
+    expect(screen.queryByRole("button", { name: "вспомнил" })).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByRole("button", { name: "вспомнил" })).toBeInTheDocument();
+  });
+
+  it("ошибка записи обязательного шага оставляет проверку открытой, повторяет только этот шаг", async () => {
+    clockReply = vi.fn().mockReturnValueOnce(fail(503)).mockReturnValue(ok());
+    show(<CheckFlow me={ME} />, "/app/check");
+    await passCheck();
+    expect(await screen.findByRole("button", { name: "Попробовать ещё раз" })).toHaveFocus();
+    expect(finishBody()).toBeUndefined();
+    expect(screen.queryByText("Спасибо! Вы молодец!")).not.toBeInTheDocument();
+    click("Попробовать ещё раз");
+    expect(await screen.findByRole("heading", { name: "Спасибо! Вы молодец!" })).toBeInTheDocument();
+    expect(bodyOf("/api/device/games")).toHaveLength(2);
+    expect(bodyOf("/api/device/clock-tests")).toHaveLength(2);
+    expect(bodyOf("/api/device/sessions/{session_id}/finish")).toHaveLength(1);
+  });
+
+  it("ошибка finish требует повтора и не загружает результаты повторно", async () => {
+    let failed = false;
+    post.mockImplementation(async (path: string) => {
+      if (path === "/api/device/sessions") return ok({ session_id: "s1" });
+      if (path.endsWith("/finish") && !failed) {
+        failed = true;
+        return fail(500);
+      }
+      return ok();
+    });
+    show(<CheckFlow me={ME} />, "/app/check");
+    await passCheck();
+    fireEvent.click(await screen.findByRole("button", { name: "Попробовать ещё раз" }));
+    expect(await screen.findByRole("heading", { name: "Спасибо! Вы молодец!" })).toBeInTheDocument();
+    expect(bodyOf("/api/device/games")).toHaveLength(2);
+    expect(bodyOf("/api/device/clock-tests")).toHaveLength(1);
+    const reports = bodyOf("/api/device/sessions/{session_id}/finish");
+    expect(reports).toHaveLength(2);
+    expect(reports[0]).toEqual(reports[1]);
   });
 
   it("«С поддержкой»: без родственника недоступна, с родственником — assisted", async () => {

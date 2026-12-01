@@ -1,30 +1,27 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { isLanguage } from "@/i18n";
-import { playPhrase } from "@/lib/voice";
 import { cn } from "@/ui/cn";
 
-import { useStopwatch } from "./useStopwatch";
 import { BigButton } from "../ui/BigButton";
+import { SpokenHeading } from "./SpokenHeading";
 import { MEMORIZE_MS, RECALL_PICK, recallGrid, recallMetrics, type RecallSet } from "./recall";
+import { useStopwatch } from "./useStopwatch";
 
 /** Запоминание (ТЗ 8.2): 3 картинки ≥ 96 px вместе 8 секунд с озвучкой, затем — дальше по проверке. */
 export function RecallMemorize({ set, onDone }: { set: RecallSet; onDone: () => void }) {
-  const { t, i18n } = useTranslation();
-  const lang = isLanguage(i18n.language) ? i18n.language : "ky";
-  const text = t("elder.recall.memorize");
+  const { t } = useTranslation();
+  const done = useEffectEvent(onDone);
   useEffect(() => {
-    void playPhrase("recall_memorize", text, lang);
-    const id = window.setTimeout(onDone, MEMORIZE_MS);
+    const id = window.setTimeout(() => done(), MEMORIZE_MS);
     return () => window.clearTimeout(id);
-  }, [lang, onDone, text]);
+  }, []);
   return (
-    <section className="flex flex-col items-center gap-8">
-      <h1 className="text-center text-elder-h font-semibold">{text}</h1>
-      <ul className="flex flex-wrap justify-center gap-6">
+    <section className="flex flex-col gap-4">
+      <SpokenHeading phrase="recall_encode" text={t("elder.recall.memorize")} />
+      <ul className="flex flex-wrap justify-center gap-2">
         {set.targets.map((emoji) => (
-          <li key={emoji} className="flex size-28 items-center justify-center rounded-lg border-2 border-line bg-paper text-[4.5rem] leading-none">
+          <li key={emoji} className="flex size-28 items-center justify-center rounded-lg bg-paper text-[6rem] leading-none">
             <span role="img" aria-label={emoji}>{emoji}</span>
           </li>
         ))}
@@ -34,9 +31,12 @@ export function RecallMemorize({ set, onDone }: { set: RecallSet; onDone: () => 
 }
 
 /** Вспоминание (ТЗ 8.2): сетка 3×3; «Даяр» активна, только когда выбрано ровно 3. */
-export function RecallChoose({ set, onDone }: { set: RecallSet; onDone: (metrics: { hits: number; duration_ms: number }) => void }) {
+export function RecallChoose({ set, onDone }: {
+  set: RecallSet;
+  onDone: (metrics: { hits: number; duration_ms: number }, timing: { startedAt: Date; finishedAt: Date }) => void;
+}) {
   const { t } = useTranslation();
-  const grid = useMemo(() => recallGrid(set), [set]);
+  const [grid] = useState(() => recallGrid(set));
   const [selected, setSelected] = useState<string[]>([]);
   const clock = useStopwatch();
   const toggle = (emoji: string) =>
@@ -45,7 +45,7 @@ export function RecallChoose({ set, onDone }: { set: RecallSet; onDone: (metrics
     );
   return (
     <section className="flex flex-col gap-6">
-      <h1 className="text-elder-h font-semibold">{t("elder.recall.choose")}</h1>
+      <SpokenHeading phrase="recall_choose" text={t("elder.recall.choose")} />
       <div className="grid grid-cols-3 gap-4">
         {grid.map((emoji) => {
           const on = selected.includes(emoji);
@@ -58,7 +58,7 @@ export function RecallChoose({ set, onDone }: { set: RecallSet; onDone: (metrics
               onClick={() => toggle(emoji)}
               className={cn(
                 "flex aspect-square min-h-game-tile items-center justify-center rounded-lg border-4 text-[3.25rem] leading-none motion-safe:transition-colors motion-safe:duration-150",
-                on ? "border-primary bg-primary-soft" : "border-ink bg-paper",
+                on ? "border-primary bg-primary-soft outline-2 outline-primary -outline-offset-8" : "border-ink bg-paper",
               )}
             >
               <span aria-hidden="true">{emoji}</span>
@@ -67,7 +67,7 @@ export function RecallChoose({ set, onDone }: { set: RecallSet; onDone: (metrics
         })}
       </div>
       <p role="status" className="text-elder-lg">{t("elder.recall.selected", { count: selected.length })}</p>
-      <BigButton disabled={selected.length !== RECALL_PICK} onClick={() => onDone(recallMetrics(selected, set, clock.elapsed()))}>
+      <BigButton disabled={selected.length !== RECALL_PICK} onClick={() => onDone(recallMetrics(selected, set, clock.elapsed()), { startedAt: clock.startDate(), finishedAt: new Date() })}>
         {t("elder.recall.ready")}
       </BigButton>
     </section>

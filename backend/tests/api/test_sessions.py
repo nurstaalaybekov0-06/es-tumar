@@ -16,7 +16,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from app.api import device_sessions
+from app.api import device, device_sessions
 from app.api.deps import DeviceContext, get_device
 from app.api.public import get_recognizer
 from app.db import get_session
@@ -43,6 +43,23 @@ GAMES = {
     "recall": {"hits": 2, "duration_ms": 9000},
     "orientation": {"score": 4, "wrong": ["season"], "answer_ms": [3000, 2500, 2000, 4000, 1500]},
 }
+
+
+SCREENING_STEPS = {
+    "wellbeing": "done",
+    "memorize": "done",
+    "orientation": "done",
+    "clock": "skipped",
+    "recall": "done",
+    "speech": "skipped",
+    "mood": "skipped",
+}
+
+
+async def save_screening_games(c: httpx.AsyncClient, h: dict[str, str], sid: str) -> None:
+    for game in ("orientation", "recall"):
+        response = await c.post("/api/device/games", headers=h, json=attempt(game, session_id=sid))
+        assert response.status_code == 201, response.text
 
 
 @pytest.fixture
@@ -211,7 +228,9 @@ async def test_device_me_practice_and_screening_counters(env) -> None:
         await save(game, screening)
     assert (await me())["practiced_today"] is False
     assert (await me())["screenings_done"] == 0  # незавершённая проверка не считается
-    assert (await c.post(f"/api/device/sessions/{screening}/finish", headers=h, json={})).status_code == 204
+    assert (
+        await c.post(f"/api/device/sessions/{screening}/finish", headers=h, json={"steps": SCREENING_STEPS})
+    ).status_code == 204
     after_check = await me()
     assert after_check["screenings_done"] == 1 and after_check["test_due"] is False
 
@@ -222,6 +241,70 @@ async def test_device_me_practice_and_screening_counters(env) -> None:
     assert (await me())["practiced_today"] is False
     await save("trail", daily)
     assert (await me())["practiced_today"] is True
+
+
+async def test_practiced_today_changes_at_recipient_midnight(env, monkeypatch) -> None:
+    c, url = env
+    rid, h = await device_for(c)
+    await sql(
+        url,
+        "update care_recipients set timezone = 'Asia/Bishkek', created_at = '2026-01-01T00:00:00Z' "
+        "where id = :r",
+        r=rid,
+    )
+    before = datetime(2026, 7, 4, 17, 59, 59, tzinfo=UTC)
+    midnight = before + timedelta(seconds=1)
+    clock = Mock(wraps=datetime, **{"now.return_value": before})
+    monkeypatch.setattr(device, "datetime", clock)
+    monkeypatch.setattr(device_sessions, "datetime", clock)
+    yesterday = await c.post("/api/device/games", headers=h, json=attempt("sequence", before))
+    assert yesterday.status_code == 201, yesterday.text
+    assert yesterday.json()["local_day"] == "2026-07-04"
+    assert (await c.get("/api/device/me", headers=h)).json()["practiced_today"] is True
+    clock.now.return_value = midnight
+    assert (await c.get("/api/device/me", headers=h)).json()["practiced_today"] is False
+    today = await c.post("/api/device/games", headers=h, json=attempt("trail", midnight))
+    assert today.status_code == 201, today.text
+    assert today.json()["local_day"] == "2026-07-05"
+    assert (await c.get("/api/device/me", headers=h)).json()["practiced_today"] is True
+
+
+async def test_incomplete_screening_keeps_request_until_results_saved(env) -> None:
+    c, url = env
+    rid, h = await device_for(c)
+    await sql(url, "update care_recipients set test_requested_at = now() where id = :r", r=rid)
+    sid = (await start(c, h, kind="screening")).json()["session_id"]
+    path = f"/api/device/sessions/{sid}/finish"
+    for report in ({}, SCREENING_STEPS):
+        rejected = await c.post(path, headers=h, json={"steps": report})
+        assert rejected.status_code == 409 and rejected.json()["code"] == "SCREENING_INCOMPLETE"
+        assert await sql(url, "select finished_at from sessions where id = :s", s=sid) == [(None,)]
+        assert await sql(
+            url, "select test_requested_at is not null from care_recipients where id = :r", r=rid
+        ) == [(True,)]
+        assert (await c.get("/api/device/me", headers=h)).json()["test_due"] is True
+    await save_screening_games(c, h, sid)
+    missing_clock = {**SCREENING_STEPS, "clock": "done"}
+    assert (await c.post(path, headers=h, json={"steps": missing_clock})).status_code == 409
+    assert (await c.post(path, headers=h, json={"steps": SCREENING_STEPS})).status_code == 204
+    assert (await c.get("/api/device/me", headers=h)).json()["test_due"] is False
+
+
+async def test_repeated_screening_uploads_keep_single_result(env) -> None:
+    c, url = env
+    _, h = await device_for(c)
+    sid = (await start(c, h, kind="screening")).json()["session_id"]
+    at = datetime.now(UTC)
+    body = attempt("recall", at, session_id=sid, client_ts=at.isoformat())
+    for route, payload in (("games", body), ("clock-tests", drawing_for(sid))):
+        responses = await asyncio.gather(
+            *(c.post(f"/api/device/{route}", headers=h, json=payload) for _ in range(2))
+        )
+        assert [r.status_code for r in responses] == [201, 201], [r.text for r in responses]
+        assert responses[0].json() == responses[1].json()
+    assert await sql(
+        url, "select (select count(*) from game_results), (select count(*) from clock_tests)"
+    ) == [(1, 1)]
 
 
 async def test_parallel_attempts_count_earliest_once(env) -> None:
@@ -407,13 +490,16 @@ async def test_device_cannot_add_results_to_finished_session(env) -> None:
     c, url = env
     _, h = await device_for(c)
     sid = (await start(c, h, kind="screening")).json()["session_id"]
-    assert (await c.post(f"/api/device/sessions/{sid}/finish", headers=h, json={})).status_code == 204
+    await save_screening_games(c, h, sid)
+    assert (
+        await c.post(f"/api/device/sessions/{sid}/finish", headers=h, json={"steps": SCREENING_STEPS})
+    ).status_code == 204
     for path, body in (("games", attempt("recall", session_id=sid)), ("clock-tests", drawing_for(sid))):
         response = await c.post(f"/api/device/{path}", headers=h, json=body)
         assert response.status_code == 409 and response.json()["code"] == "SESSION_FINISHED"
     assert await sql(
         url, "select (select count(*) from game_results), (select count(*) from clock_tests)"
-    ) == [(0, 0)]
+    ) == [(2, 0)]
 
 
 @pytest.mark.parametrize(("locale", "education", "reads_writes"), [("ky", 3, True), ("ru", 10, False)])
