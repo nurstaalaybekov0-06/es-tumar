@@ -3,7 +3,7 @@
  * (iOS может очистить localStorage у сайта, а копия в IndexedDB часто переживает это). При открытии
  * приложения токен восстанавливается из запасной копии.
  */
-import { DEVICE_TOKEN_KEY } from "./session";
+import { CLEARED_DEVICE_TOKEN as CLEARED, DEVICE_TOKEN_KEY } from "./session";
 
 export interface KeyValueStore {
   get(key: string): Promise<string | null>;
@@ -21,15 +21,21 @@ function idbRequest<T>(run: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBT
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
-      const request = run(db.transaction(STORE, mode).objectStore(STORE));
-      request.onsuccess = () => {
-        resolve(request.result);
+      try {
+        const transaction = db.transaction(STORE, mode);
+        const request = run(transaction.objectStore(STORE));
+        transaction.oncomplete = () => {
+          db.close();
+          resolve(request.result);
+        };
+        transaction.onabort = () => {
+          db.close();
+          reject(transaction.error ?? request.error);
+        };
+      } catch (error) {
         db.close();
-      };
-      request.onerror = () => {
-        reject(request.error);
-        db.close();
-      };
+        reject(error);
+      }
     };
   });
 }
@@ -58,47 +64,118 @@ function local(): Storage | null {
   }
 }
 
-const isToken = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const isToken = (value: unknown): value is string =>
+  typeof value === "string" && value !== CLEARED && value.trim().length > 0;
+
+let pendingWrite = Promise.resolve();
+
+async function withTokenLock<T>(operation: () => Promise<T>): Promise<T> {
+  // Web Locks защищает обе копии при одновременной работе вкладок одного сайта.
+  if (navigator.locks) return await navigator.locks.request(DEVICE_TOKEN_KEY, operation);
+  const result = pendingWrite.then(operation);
+  pendingWrite = result.then(() => undefined, () => undefined);
+  return result;
+}
 
 export function createTokenStore(backup: KeyValueStore = indexedDbStore, storage: () => Storage | null = local) {
+  const listeners = new Set<() => void>();
+  let fallback: string | null | undefined;
+  let session: Readonly<{ token: string | null; version: number }> = { token: null, version: 0 };
+
+  function readLocal(): string | null {
+    if (fallback !== undefined) return fallback;
+    try {
+      return storage()?.getItem(DEVICE_TOKEN_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLocal(value: string | null) {
+    fallback = value;
+    try {
+      const target = storage();
+      if (!target) return;
+      if (value === null) target.removeItem(DEVICE_TOKEN_KEY);
+      else target.setItem(DEVICE_TOKEN_KEY, value);
+      fallback = undefined;
+    } catch {
+      // При недоступном localStorage запросы используют копию в памяти.
+    }
+  }
+
+  function read() {
+    const value = readLocal();
+    return isToken(value) ? value : null;
+  }
+
+  function publish() {
+    for (const listener of listeners) listener();
+  }
+
+  function storageChanged(event: StorageEvent) {
+    if ((event.key === DEVICE_TOKEN_KEY || event.key === null) && event.storageArea === storage()) {
+      fallback = undefined;
+      publish();
+    }
+  }
+
+  const readBackup = () => backup.get(DEVICE_TOKEN_KEY).catch(() => null);
   return {
-    /** Синхронно — для заголовка запроса и проверок до рендера. */
-    read(): string | null {
-      try {
-        const value = storage()?.getItem(DEVICE_TOKEN_KEY);
-        return isToken(value) ? value : null;
-      } catch {
-        return null;
-      }
+    read,
+    session() {
+      const token = read();
+      if (token !== session.token) session = { token, version: session.version + 1 };
+      return session;
     },
-    async save(token: string): Promise<void> {
-      try {
-        storage()?.setItem(DEVICE_TOKEN_KEY, token);
-      } catch {
-        // приватный режим — останется копия в IndexedDB
-      }
-      await backup.set(DEVICE_TOKEN_KEY, token).catch(() => undefined);
+    subscribe(listener: () => void) {
+      if (listeners.size === 0) window.addEventListener("storage", storageChanged);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("storage", storageChanged);
+      };
     },
-    /** Токен из localStorage, иначе из запасной копии (и вернуть его в localStorage). */
-    async restore(): Promise<string | null> {
-      const current = this.read();
-      if (current) return current;
-      const copy = await backup.get(DEVICE_TOKEN_KEY).catch(() => null);
-      if (!isToken(copy)) return null;
-      try {
-        storage()?.setItem(DEVICE_TOKEN_KEY, copy);
-      } catch {
-        // без localStorage работаем с копией
-      }
-      return copy;
+    save(token: string): Promise<void> {
+      return withTokenLock(async () => {
+        await backup.set(DEVICE_TOKEN_KEY, token).catch(() => undefined);
+        writeLocal(token);
+        publish();
+      });
     },
-    async clear(): Promise<void> {
-      try {
-        storage()?.removeItem(DEVICE_TOKEN_KEY);
-      } catch {
-        // нечего удалять
-      }
-      await backup.delete(DEVICE_TOKEN_KEY).catch(() => undefined);
+    restore(): Promise<string | null> {
+      return withTokenLock(async () => {
+        const current = readLocal();
+        if (isToken(current)) return current;
+        if (current === CLEARED) return null;
+        const copy = await readBackup();
+        const latest = readLocal();
+        if (isToken(latest)) return latest;
+        if (latest === CLEARED || !isToken(copy)) return null;
+        writeLocal(copy);
+        publish();
+        return copy;
+      });
+    },
+    clear(expected?: string): Promise<void> {
+      return withTokenLock(async () => {
+        const current = readLocal();
+        if (expected !== undefined) {
+          if (current === CLEARED || (isToken(current) && current !== expected)) return;
+          if (!isToken(current) || fallback !== undefined) {
+            const copy = await readBackup();
+            if (copy && copy !== expected) return;
+          }
+        }
+        writeLocal(CLEARED);
+        publish();
+        try {
+          await backup.delete(DEVICE_TOKEN_KEY);
+          writeLocal(null);
+        } catch {
+          // Метка не даст восстановить отозванную копию, если IndexedDB временно недоступна.
+        }
+      });
     },
   };
 }

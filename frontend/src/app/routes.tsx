@@ -9,8 +9,9 @@ import { GuestTestPage, RouteLoading } from "./pages";
 import { RootLayout } from "./RootLayout";
 
 /** Умный редирект `/` до рендера (ТЗ 7.1): без мигания лендинга на телефоне пожилого. */
-export function homeLoader() {
-  const target = resolveHomeRedirect({ hasDeviceToken: hasDeviceToken(), hasFamilySession: hasFamilySession() });
+export async function homeLoader() {
+  const hasToken = hasDeviceToken() || Boolean(await import("@/lib/deviceToken").then(({ deviceToken }) => deviceToken.restore()));
+  const target = resolveHomeRedirect({ hasDeviceToken: hasToken, hasFamilySession: hasFamilySession() });
   return target ? replace(target) : null;
 }
 

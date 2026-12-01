@@ -1,10 +1,11 @@
 /** Разрешения телефона для `/app/setup` (ТЗ 4.3): узнать статус и попросить (только по нажатию). */
 export type PermissionKey = "notifications" | "geolocation" | "motion" | "camera" | "microphone";
-export type PermissionStatus = "granted" | "denied" | "prompt" | "unsupported";
+export type PermissionStatus = "granted" | "denied" | "prompt" | "unsupported" | "failed";
 
 export const PERMISSIONS: readonly PermissionKey[] = ["notifications", "geolocation", "motion", "camera", "microphone"];
 
 type MotionWithPermission = typeof DeviceMotionEvent & { requestPermission?: () => Promise<"granted" | "denied"> };
+let motionGranted = false;
 
 function motionApi(): MotionWithPermission | null {
   return typeof DeviceMotionEvent === "undefined" ? null : (DeviceMotionEvent as MotionWithPermission);
@@ -22,15 +23,15 @@ async function queryPermission(name: string): Promise<PermissionStatus> {
 export async function permissionStatus(key: PermissionKey): Promise<PermissionStatus> {
   switch (key) {
     case "notifications":
-      if (typeof Notification === "undefined") return "unsupported";
+      if (typeof Notification === "undefined" || typeof Notification.requestPermission !== "function") return "unsupported";
       return Notification.permission === "default" ? "prompt" : Notification.permission;
     case "geolocation":
-      return "geolocation" in navigator ? queryPermission("geolocation") : "unsupported";
+      return navigator.geolocation ? queryPermission("geolocation") : "unsupported";
     case "motion": {
       const motion = motionApi();
       if (!motion) return "unsupported";
       // iOS спрашивает разрешение только по нажатию; остальные телефоны дают датчики сразу.
-      return typeof motion.requestPermission === "function" ? "prompt" : "granted";
+      return typeof motion.requestPermission === "function" && !motionGranted ? "prompt" : "granted";
     }
     case "camera":
     case "microphone":
@@ -39,12 +40,17 @@ export async function permissionStatus(key: PermissionKey): Promise<PermissionSt
 }
 
 async function media(constraints: MediaStreamConstraints): Promise<PermissionStatus> {
+  if (typeof navigator.mediaDevices?.getUserMedia !== "function") return "unsupported";
   try {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
     for (const track of stream.getTracks()) track.stop();
     return "granted";
   } catch (error) {
-    return error instanceof DOMException && error.name === "NotAllowedError" ? "denied" : "unsupported";
+    if (error instanceof DOMException) {
+      if (error.name === "NotAllowedError" || error.name === "SecurityError") return "denied";
+      if (error.name === "NotFoundError") return "unsupported";
+    }
+    return "failed";
   }
 }
 
@@ -52,26 +58,38 @@ async function media(constraints: MediaStreamConstraints): Promise<PermissionSta
 export async function requestPermission(key: PermissionKey): Promise<PermissionStatus> {
   switch (key) {
     case "notifications": {
-      if (typeof Notification === "undefined") return "unsupported";
-      const result = await Notification.requestPermission();
-      return result === "default" ? "prompt" : result;
+      if (typeof Notification === "undefined" || typeof Notification.requestPermission !== "function") return "unsupported";
+      try {
+        const result = await Notification.requestPermission();
+        return result === "default" ? "prompt" : result;
+      } catch {
+        return "failed";
+      }
     }
-    case "geolocation":
+    case "geolocation": {
+      const geolocation = navigator.geolocation;
+      if (!geolocation) return "unsupported";
       return new Promise((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          () => resolve("granted"),
-          (error) => resolve(error.code === error.PERMISSION_DENIED ? "denied" : "prompt"),
-          { enableHighAccuracy: true, timeout: 15000 },
-        );
+        try {
+          geolocation.getCurrentPosition(
+            () => resolve("granted"),
+            (error) => resolve(error.code === error.PERMISSION_DENIED ? "denied" : "failed"),
+            { timeout: 15000 },
+          );
+        } catch {
+          resolve("failed");
+        }
       });
+    }
     case "motion": {
       const motion = motionApi();
       if (!motion) return "unsupported";
       if (typeof motion.requestPermission !== "function") return "granted";
       try {
-        return (await motion.requestPermission()) === "granted" ? "granted" : "denied";
+        motionGranted = (await motion.requestPermission()) === "granted";
+        return motionGranted ? "granted" : "denied";
       } catch {
-        return "denied";
+        return "failed";
       }
     }
     case "camera":

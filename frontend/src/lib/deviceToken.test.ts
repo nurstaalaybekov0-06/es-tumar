@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTokenStore, type KeyValueStore } from "./deviceToken";
 import { DEVICE_TOKEN_KEY } from "./session";
@@ -33,6 +33,57 @@ describe("токен телефона пожилого: localStorage + копи�
     expect(store.read()).toBeNull();
     expect(await store.restore()).toBe("tok-2");
     expect(localStorage.getItem(DEVICE_TOKEN_KEY)).toBe("tok-2");
+  });
+
+  it("использует восстановленный токен для запросов, когда localStorage недоступен", async () => {
+    const backup = memory();
+    backup.data.set(DEVICE_TOKEN_KEY, "backup-token");
+    const store = createTokenStore(backup, () => null);
+    expect(await store.restore()).toBe("backup-token");
+    expect(store.read()).toBe("backup-token");
+    await store.clear("backup-token");
+    expect(store.read()).toBeNull();
+    expect(await store.restore()).toBeNull();
+  });
+
+  it("запоздалый 401 в другой вкладке не удаляет токен повторной привязки", async () => {
+    const backup = memory();
+    const firstTab = createTokenStore(backup);
+    const secondTab = createTokenStore(backup);
+    await firstTab.save("old");
+    await Promise.all([secondTab.save("new"), firstTab.clear("old")]);
+    expect(firstTab.read()).toBe("new");
+    expect(backup.data.get(DEVICE_TOKEN_KEY)).toBe("new");
+  });
+
+  it("восстановление во второй вкладке ждёт завершения удаления резервной копии", async () => {
+    const backup = memory();
+    const firstTab = createTokenStore(backup);
+    const secondTab = createTokenStore(backup);
+    await firstTab.save("revoked");
+    let completeDelete!: () => void;
+    vi.spyOn(backup, "delete").mockImplementation(() => new Promise((resolve) => {
+      completeDelete = () => {
+        backup.data.delete(DEVICE_TOKEN_KEY);
+        resolve();
+      };
+    }));
+    const clearing = firstTab.clear("revoked");
+    await vi.waitFor(() => expect(backup.delete).toHaveBeenCalled());
+    const restoring = secondTab.restore();
+    completeDelete();
+    await clearing;
+    expect(await restoring).toBeNull();
+    expect(localStorage.getItem(DEVICE_TOKEN_KEY)).toBeNull();
+  });
+
+  it("не восстанавливает отозванный токен после сбоя записи в IndexedDB", async () => {
+    const backup = memory();
+    await createTokenStore(backup).save("old");
+    vi.spyOn(backup, "delete").mockRejectedValueOnce(new Error("idb"));
+    await createTokenStore(backup).clear("old");
+    expect(backup.data.get(DEVICE_TOKEN_KEY)).toBe("old");
+    expect(await createTokenStore(backup).restore()).toBeNull();
   });
 
   it("стирает обе копии", async () => {

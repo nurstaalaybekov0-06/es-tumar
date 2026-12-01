@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation } from "react-router";
 
+import { readStoredLanguage, setLanguage } from "@/i18n";
 import { deviceToken } from "@/lib/deviceToken";
 
 import { ElderLayout } from "./ElderLayout";
 import { BigButton } from "./ui/BigButton";
-import { useDeviceMe } from "./useDeviceMe";
+import { useDeviceMe, useDeviceSession } from "./useDeviceMe";
 
 const BEFORE_CONSENT = new Set(["/app/setup", "/app/consent"]);
 
@@ -17,29 +18,44 @@ const BEFORE_CONSENT = new Set(["/app/setup", "/app/consent"]);
 export function RequireDevice() {
   const { t } = useTranslation();
   const location = useLocation();
-  const [token, setToken] = useState<string | null | undefined>(() => deviceToken.read() ?? undefined);
+  const { token, version } = useDeviceSession();
+  const [restored, setRestored] = useState(() => Boolean(deviceToken.read()));
+  const initializedLanguage = useRef<number>(undefined);
+  const me = useDeviceMe();
   useEffect(() => {
-    if (token === undefined) void deviceToken.restore().then((value) => setToken(value));
-  }, [token]);
-  const me = useDeviceMe({ enabled: typeof token === "string" });
+    if (restored) return;
+    let active = true;
+    void deviceToken.restore().then(() => {
+      if (active) setRestored(true);
+    });
+    return () => { active = false; };
+  }, [restored]);
+  const locale = me.data?.locale;
+  useLayoutEffect(() => {
+    if (!locale || initializedLanguage.current === version) return;
+    initializedLanguage.current = version;
+    void setLanguage(readStoredLanguage() ?? locale);
+  }, [locale, version]);
 
-  if (token === null) return <Navigate to="/app/pair" replace />;
-  if (token === undefined || me.isPending) {
+  if (restored && token === null) return <Navigate to="/app/pair" replace />;
+  const path = location.pathname.replace(/\/+$/, "").toLowerCase();
+  const home = path === "/app";
+  if (!restored || me.isPending) {
     return (
-      <ElderLayout home>
+      <ElderLayout home={home}>
         <p role="status" className="text-elder-lg">{t("common.loading")}</p>
       </ElderLayout>
     );
   }
-  if (me.isError) {
+  if (!me.data) {
     return (
-      <ElderLayout home>
+      <ElderLayout home={home}>
         <p role="alert" className="text-elder-lg">{t("elder.error")}</p>
         <BigButton onClick={() => void me.refetch()}>{t("elder.retry")}</BigButton>
       </ElderLayout>
     );
   }
-  if (!me.data.consent_given && !BEFORE_CONSENT.has(location.pathname.replace(/\/+$/, ""))) {
+  if (!me.data.consent_given && !BEFORE_CONSENT.has(path)) {
     return <Navigate to="/app/consent" replace />;
   }
   return <Outlet />;
