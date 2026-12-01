@@ -8,6 +8,7 @@ import { formatAgo } from "@/lib/time";
 import { Button, ButtonLink } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 
+import { JournalQuickAdd } from "../observations/JournalQuickAdd";
 import { AlertRow } from "./AlertRow";
 import { clockTone, domainTone, indexTone, signalTone, TONE_CLASS } from "./levels";
 
@@ -303,6 +304,8 @@ function ObservationsCard({ data, rid }: { data: Overview; rid: string }) {
           ? t("family.overview.questionnaireDue")
           : t("family.overview.nextQuestionnaire", { count: data.observations.next_questionnaire_in_days })}
       </p>
+      <h3 className="font-semibold">{t("family.observations.quickAdd")}</h3>
+      <JournalQuickAdd rid={rid} />
       <ButtonLink to={`/family/${rid}/observations`} variant="secondary" className="self-start">
         {t("family.overview.toObservations")}
       </ButtonLink>

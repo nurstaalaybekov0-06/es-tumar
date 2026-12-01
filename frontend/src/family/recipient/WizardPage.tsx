@@ -9,6 +9,7 @@ import { Checkbox } from "@/ui/Checkbox";
 import { Field } from "@/ui/Field";
 import { ErrorState } from "@/ui/states";
 
+import { IqcodeForm } from "../observations/IqcodeForm";
 import { PairingPanel } from "./PairingPanel";
 import { AboutFields, PersonFields } from "./ProfileFields";
 import { EMPTY_PROFILE, profilePayload, validateProfile, type ProfileErrors, type ProfileForm } from "./profileForm";
@@ -36,6 +37,7 @@ export function WizardPage() {
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [rid, setRid] = useState<string | null>(null);
   const [phoneConnected, setPhoneConnected] = useState(false);
+  const [fillIq, setFillIq] = useState(false);
   const onConnected = useCallback(() => setPhoneConnected(true), []);
   const creationStarted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -114,6 +116,11 @@ export function WizardPage() {
               : t(`family.wizard.steps.${step}`)}
       </h1>
 
+      {step === "questionnaire" && fillIq && rid ? (
+        <div className="mt-6">
+          <IqcodeForm rid={rid} name={form.display_name.trim()} onDone={() => { setFillIq(false); go("setup"); }} onCancel={() => setFillIq(false)} />
+        </div>
+      ) : (
       <form ref={fields} noValidate onSubmit={next} className="mt-6 flex flex-col gap-8">
         {step === "about" && (
           <>
@@ -152,7 +159,12 @@ export function WizardPage() {
             <PairingPanel rid={rid} onConnected={onConnected} />
           </div>
         )}
-        {step === "questionnaire" && <p className="max-w-prose text-lg">{t("family.wizard.questionnaireText")}</p>}
+        {step === "questionnaire" && (
+          <div className="flex flex-col items-start gap-4">
+            <p className="max-w-prose text-lg">{t("family.wizard.questionnaireText")}</p>
+            <Button size="lg" className="max-sm:w-full" onClick={() => setFillIq(true)}>{t("family.observations.fill")}</Button>
+          </div>
+        )}
         {step === "setup" && <p className="max-w-prose text-lg">{t("family.wizard.setupText")}</p>}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center empty:hidden">
@@ -172,7 +184,7 @@ export function WizardPage() {
               </Button>
             ) : null
           ) : step === "questionnaire" ? (
-            <Button size="lg" onClick={() => go("setup")} className="max-sm:w-full sm:ml-auto">
+            <Button variant="quiet" onClick={() => go("setup")} className="self-start">
               {t("family.wizard.postpone")}
             </Button>
           ) : step === "setup" ? (
@@ -186,6 +198,7 @@ export function WizardPage() {
           )}
         </div>
       </form>
+      )}
     </section>
   );
 }

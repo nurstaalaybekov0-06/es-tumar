@@ -71,6 +71,14 @@ export const routes: RouteObject[] = [
                   { path: "games", lazy: () => import("@/family/recipient/GamesPage").then((m) => ({ Component: m.GamesPage })) },
                   { path: "alerts", lazy: () => import("@/family/recipient/AlertsPage").then((m) => ({ Component: m.AlertsPage })) },
                   {
+                    path: "observations",
+                    lazy: () => import("@/family/observations/ObservationsPage").then((m) => ({ Component: m.ObservationsPage })),
+                  },
+                  {
+                    path: "next-steps",
+                    lazy: () => import("@/family/observations/NextStepsPage").then((m) => ({ Component: m.NextStepsPage })),
+                  },
+                  {
                     path: "settings",
                     lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),
                   },
