@@ -690,6 +690,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Reminders */
+        get: operations["list_reminders_api_recipients__rid__reminders_get"];
+        put?: never;
+        /** Create Reminder */
+        post: operations["create_reminder_api_recipients__rid__reminders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reminders/{reminder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Reminder */
+        delete: operations["delete_reminder_api_reminders__reminder_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Reminder */
+        patch: operations["patch_reminder_api_reminders__reminder_id__patch"];
+        trace?: never;
+    };
+    "/api/reminders/{reminder_id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Photo
+         * @description Фото: JPEG q85, ≤ 1280 px, без EXIF (ТЗ 8.7.1, 12).
+         */
+        post: operations["upload_photo_api_reminders__reminder_id__photo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reminders/{reminder_id}/voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Voice
+         * @description Голос семьи → m4a (AAC), ≤ 20 с (ТЗ 8.7.1, 9).
+         */
+        post: operations["upload_voice_api_reminders__reminder_id__voice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/reminder-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Events */
+        get: operations["list_events_api_recipients__rid__reminder_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reminder-events/{event_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Event
+         * @description «Отметить вручную» (ТЗ 8.7.5): `confirmed_by = family`; повтор ничего не меняет.
+         */
+        post: operations["confirm_event_api_reminder_events__event_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -740,6 +853,22 @@ export interface components {
                 number,
                 number
             ];
+        };
+        /** Body_upload_photo_api_reminders__reminder_id__photo_post */
+        Body_upload_photo_api_reminders__reminder_id__photo_post: {
+            /**
+             * File
+             * @description Фото таблеток или упаковки, ≤ 5 МБ
+             */
+            file: string;
+        };
+        /** Body_upload_voice_api_reminders__reminder_id__voice_post */
+        Body_upload_voice_api_reminders__reminder_id__voice_post: {
+            /**
+             * File
+             * @description Голосовое сообщение семьи, ≤ 2 МБ и ≤ 20 с
+             */
+            file: string;
         };
         /** Canvas */
         Canvas: {
@@ -1065,6 +1194,16 @@ export interface components {
              * @enum {string}
              */
             label: "normal" | "slightly_below" | "notably_below";
+        };
+        /**
+         * Drug
+         * @description Препарат для отчёта врачу (ТЗ 8.7.1).
+         */
+        Drug: {
+            /** Name */
+            name: string;
+            /** Dose */
+            dose?: string | null;
         };
         /** ErrorResponse */
         ErrorResponse: {
@@ -2021,6 +2160,168 @@ export interface components {
              * Format: time
              */
             checkin_deadline?: string;
+        };
+        /** ReminderCreate */
+        ReminderCreate: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "medication" | "meal" | "water" | "gas" | "custom";
+            /** Title */
+            title: string;
+            /** Dose Note */
+            dose_note?: string | null;
+            /** Drugs */
+            drugs?: components["schemas"]["Drug"][];
+            /** Times */
+            times: string[];
+            /** Days Of Week */
+            days_of_week?: number[];
+            /** Requires Confirmation */
+            requires_confirmation?: boolean | null;
+            /**
+             * Escalate After Min
+             * @default 30
+             */
+            escalate_after_min: number;
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+        };
+        /** ReminderEventOut */
+        ReminderEventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reminder Id
+             * Format: uuid
+             */
+            reminder_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "medication" | "meal" | "water" | "gas" | "custom";
+            /** Title */
+            title: string;
+            /**
+             * Scheduled For
+             * Format: date-time
+             */
+            scheduled_for: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "notified" | "confirmed" | "missed" | "skipped";
+            /** Notified At */
+            notified_at: string | null;
+            /** Snoozed Until */
+            snoozed_until: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Confirmed By */
+            confirmed_by: ("elder" | "family") | null;
+            /** Escalated At */
+            escalated_at: string | null;
+            /**
+             * Late
+             * @description Отмечено после того, как семье ушло «не отмечено»
+             */
+            late: boolean;
+        };
+        /** ReminderEventsOut */
+        ReminderEventsOut: {
+            /** Events */
+            events: components["schemas"]["ReminderEventOut"][];
+            /**
+             * Adherence 7D
+             * @description % подтверждённых из событий с исходом; None — нет данных
+             */
+            adherence_7d: number | null;
+            /** Adherence 30D */
+            adherence_30d: number | null;
+        };
+        /** ReminderOut */
+        ReminderOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Recipient Id
+             * Format: uuid
+             */
+            recipient_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "medication" | "meal" | "water" | "gas" | "custom";
+            /** Title */
+            title: string;
+            /** Dose Note */
+            dose_note: string | null;
+            /** Drugs */
+            drugs: components["schemas"]["Drug"][];
+            /** Times */
+            times: string[];
+            /** Days Of Week */
+            days_of_week: number[];
+            /** Requires Confirmation */
+            requires_confirmation: boolean;
+            /** Escalate After Min */
+            escalate_after_min: number;
+            /** Active */
+            active: boolean;
+            /**
+             * Photo Url
+             * @description Подписанная ссылка, живёт 1 ч
+             */
+            photo_url: string | null;
+            /**
+             * Voice Url
+             * @description Подписанная ссылка, живёт 1 ч
+             */
+            voice_url: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ReminderPatch */
+        ReminderPatch: {
+            /** Kind */
+            kind?: ("medication" | "meal" | "water" | "gas" | "custom") | null;
+            /** Title */
+            title?: string | null;
+            /** Dose Note */
+            dose_note?: string | null;
+            /** Drugs */
+            drugs?: components["schemas"]["Drug"][] | null;
+            /** Times */
+            times?: string[] | null;
+            /** Days Of Week */
+            days_of_week?: number[] | null;
+            /** Requires Confirmation */
+            requires_confirmation?: boolean | null;
+            /** Escalate After Min */
+            escalate_after_min?: number | null;
+            /** Active */
+            active?: boolean | null;
         };
         /** SequenceAttempt */
         SequenceAttempt: {
@@ -3797,6 +4098,363 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OverviewOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_reminders_api_recipients__rid__reminders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderOut"][];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_reminder_api_recipients__rid__reminders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_reminder_api_reminders__reminder_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_reminder_api_reminders__reminder_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_photo_api_reminders__reminder_id__photo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_photo_api_reminders__reminder_id__photo_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Хранилище файлов недоступно */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    upload_voice_api_reminders__reminder_id__voice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_voice_api_reminders__reminder_id__voice_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Хранилище файлов недоступно */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_events_api_recipients__rid__reminder_events_get: {
+        parameters: {
+            query?: {
+                /** @description По умолчанию — 14 дней назад */
+                from?: string | null;
+                /** @description По умолчанию — через 2 дня */
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderEventsOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    confirm_event_api_reminder_events__event_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderEventOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Ошибка API */

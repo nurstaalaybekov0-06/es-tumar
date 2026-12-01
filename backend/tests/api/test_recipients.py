@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import database_connect_args
 from app.main import create_app
 from app.schemas.recipients import RecipientChanges
+from app.services.storage import StorageError
 from tests.api.conftest import client_for
 from tests.auth import auth_header, verifier
 from tests.conftest import ClientFactory, make_settings
@@ -42,6 +43,7 @@ WIZARD = {
 class FakeStorage:
     def __init__(self, fail: bool = False) -> None:
         self.deleted: list[str] = []
+        self.objects: dict[str, tuple[bytes, str]] = {}
         self.fail = fail
 
     async def delete_prefix(self, prefix: str) -> int:
@@ -49,6 +51,23 @@ class FakeStorage:
             raise RuntimeError("storage down")
         self.deleted.append(prefix)
         return 3
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        if self.fail:
+            raise StorageError("storage down")
+        self.objects[path] = (data, content_type)
+
+    async def delete(self, paths: list[str]) -> None:
+        if self.fail:
+            raise StorageError("storage down")
+        for path in paths:
+            self.objects.pop(path, None)
+            self.deleted.append(path)
+
+    async def signed_urls(self, paths: list[str]) -> dict[str, str]:
+        if self.fail:
+            return {}
+        return {p: f"https://storage.test/{p}?token=t" for p in paths if p in self.objects}
 
 
 async def sql(url: str, query: str, **params: object) -> list:
