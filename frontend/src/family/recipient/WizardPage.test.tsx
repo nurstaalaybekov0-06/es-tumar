@@ -182,4 +182,27 @@ describe("мастер «Добавить близкого» (ТЗ 6.1, зада
       education_years: null, support_level: "supervised", consent: true,
     });
   });
+
+  it("на шаге 6 сохраняет исходный опросник для нового подопечного и переходит к шагу 7", async () => {
+    renderWizard();
+    const fetcher = vi.fn(async (request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/api/recipients") return Response.json(recipientFixture, { status: 201 });
+      if (path === `/api/recipients/${recipientFixture.id}/questionnaires`) return Response.json({ id: "q1", valid: true }, { status: 201 });
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const user = userEvent.setup();
+    await user.click(await openConsent(user, "Под присмотром", "Не знаю"));
+    await user.click(await screen.findByRole("button", { name: "Подключу позже" }));
+    await user.click(screen.getByRole("button", { name: "Заполнить опросник" }));
+    expect(screen.getByRole("heading", { name: "Первый опросник для родственника" })).toHaveFocus();
+    await user.click(screen.getByRole("checkbox", { name: "Я знаю Апа больше 10 лет" }));
+    for (const group of screen.getAllByRole("group")) {
+      await user.click(within(group).getByRole("radio", { name: "Почти не изменилось" }));
+    }
+    await user.click(screen.getByRole("button", { name: "Сохранить ответы" }));
+    expect(await screen.findByRole("heading", { name: "Быстрая настройка" })).toHaveFocus();
+    expect(await fetcher.mock.calls[1]?.[0].json()).toMatchObject({ kind: "iqcode16", knows_10_years: true });
+  });
 });
