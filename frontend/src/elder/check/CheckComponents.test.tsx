@@ -1,0 +1,118 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { i18n } from "@/i18n";
+
+import { AssistedGate } from "./AssistedGate";
+import { OrientationTest } from "./OrientationTest";
+import { RecallChoose } from "./RecallGame";
+import { recallSet } from "./recall";
+import { WellbeingCheck } from "./WellbeingCheck";
+
+vi.mock("@/lib/voice", () => ({ playPhrase: vi.fn(() => Promise.resolve(true)), stopSpeech: vi.fn() }));
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+
+beforeEach(async () => {
+  await i18n.changeLanguage("ru");
+});
+afterEach(() => vi.useRealTimers());
+
+describe("самочувствие (ТЗ 8.22)", () => {
+  it("ежедневно — один вопрос", () => {
+    const onDone = vi.fn();
+    render(<WellbeingCheck mode="daily" wearsGlasses hearingAid onDone={onDone} />);
+    click(/Плохо/);
+    expect(onDone).toHaveBeenCalledWith({ feeling: "bad" });
+  });
+
+  it("перед проверкой: сон, очки по профилю («Наденьте» → «Надел(а)»), без вопроса про аппарат", () => {
+    const onDone = vi.fn();
+    render(<WellbeingCheck mode="screening" wearsGlasses hearingAid={false} onDone={onDone} />);
+    click(/Хорошо/);
+    expect(screen.getByRole("heading", { name: "Хорошо спали ночью?" })).toBeInTheDocument();
+    click("Да");
+    expect(screen.getByRole("heading", { name: "Очки надеты?" })).toBeInTheDocument();
+    click("Нет");
+    expect(screen.getByRole("heading", { name: "Наденьте, пожалуйста, очки" })).toBeInTheDocument();
+    click("Надел(а)");
+    expect(onDone).toHaveBeenCalledWith({ feeling: "good", slept_well: true, glasses: true });
+  });
+
+  it("«Плохо» перед проверкой — предложение перенести", () => {
+    const onDone = vi.fn();
+    const onPostpone = vi.fn();
+    const { unmount } = render(<WellbeingCheck mode="screening" wearsGlasses={false} hearingAid={false} onDone={onDone} onPostpone={onPostpone} />);
+    click(/Плохо/);
+    click("Нет");
+    expect(screen.getByRole("heading", { name: "Перенесём проверку на другой день?" })).toBeInTheDocument();
+    click("Да, потом");
+    expect(onPostpone).toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    unmount();
+    render(<WellbeingCheck mode="screening" wearsGlasses={false} hearingAid={false} onDone={onDone} onPostpone={onPostpone} />);
+    click(/Плохо/);
+    click("Да");
+    click("Всё равно пройти");
+    expect(onDone).toHaveBeenCalledWith({ feeling: "bad", slept_well: true });
+  });
+});
+
+describe("«Рядом есть родственник?» (ТЗ 8.5)", () => {
+  function show(kind: "daily" | "screening", onChoose = vi.fn()) {
+    const router = createMemoryRouter([{ path: "/", element: <AssistedGate kind={kind} onChoose={onChoose} /> }]);
+    render(<RouterProvider router={router} />);
+    return onChoose;
+  }
+
+  it("занятия можно пройти и самому", () => {
+    const onChoose = show("daily");
+    click("Пройти самому");
+    expect(onChoose).toHaveBeenCalledWith(false);
+  });
+
+  it("проверка без родственника недоступна", () => {
+    const onChoose = show("screening");
+    expect(screen.queryByRole("button", { name: "Пройти самому" })).not.toBeInTheDocument();
+    click("Я рядом и помогаю");
+    expect(onChoose).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("вспоминание картинок (ТЗ 8.2)", () => {
+  it("«Готово» активна только при 3 выбранных; больше 3 не выбрать", () => {
+    const set = recallSet(0);
+    const onDone = vi.fn();
+    render(<RecallChoose set={set} onDone={onDone} />);
+    const ready = screen.getByRole("button", { name: "Готово" });
+    expect(ready).toBeDisabled();
+    click(set.targets[0]);
+    click(set.targets[1]);
+    expect(ready).toBeDisabled();
+    click(set.distractors[0]!);
+    expect(ready).toBeEnabled();
+    click(set.distractors[1]!); // четвёртая не выбирается
+    expect(screen.getByRole("button", { name: set.distractors[1]! })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(ready);
+    expect(onDone.mock.calls[0]![0]).toMatchObject({ hits: 2 });
+  });
+});
+
+describe("ориентация (ТЗ 8.20)", () => {
+  it("5 вопросов, балл по местному времени подопечного", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T03:30:00Z")); // вторник, 1 декабря 2026, 09:30 в Бишкеке
+    const onDone = vi.fn();
+    render(<OrientationTest timeZone="Asia/Bishkek" onDone={onDone} />);
+    click("Начать");
+    click("вторник");
+    click("декабрь");
+    click("2026");
+    click(/Осень/); // 1 декабря — в допуске 14 дней от осени
+    click("Утро");
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone.mock.calls[0]![0]).toMatchObject({ score: 5, wrong: [] });
+    expect(onDone.mock.calls[0]![0].answer_ms).toHaveLength(5);
+  });
+});
