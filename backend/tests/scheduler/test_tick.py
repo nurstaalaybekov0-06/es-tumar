@@ -287,7 +287,8 @@ async def test_daily_job_without_index_in_supervised_mode(env: Env) -> None:
 
 async def test_daily_jobs_use_recipient_local_day(env: Env) -> None:
     bishkek = await env.recipient()
-    london = await env.recipient(timezone="UTC")
+    london = await env.recipient()
+    await sql(env.url, "update care_recipients set timezone = 'UTC' where id = :r", r=london)
     assert (await env.tick(local(1, "20:00"))).daily_jobs == 1
     assert (await env.tick(local(2, "00:00"))).daily_jobs == 0
     assert (await env.tick(local(2, "02:00"))).daily_jobs == 1
@@ -322,7 +323,8 @@ async def test_rolled_back_daily_job_does_not_send_and_other_recipient_runs(
     stats = await env.tick(local(1, "20:00"))
     assert (stats.daily_jobs, stats.rule_alerts) == (1, 1)
     assert await sql(env.url, "select recipient_id from alerts where kind = 'decline'") == [(healthy,)]
-    declines = [message for _, message in env.sender.sent if "ниже личной нормы" in message]
+    # Сводка сигналов тоже упоминает «ниже личной нормы» — берём только сообщение тревоги.
+    declines = [message for _, message in env.sender.sent if message.startswith("📉")]
     assert len(declines) == 1 and declines[0].endswith(f"https://es.test/family/{healthy}")
 
 
