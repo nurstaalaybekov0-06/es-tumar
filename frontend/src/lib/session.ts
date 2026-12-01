@@ -4,6 +4,7 @@
  * здесь только синхронные проверки, которые нужны до первого рендера.
  */
 export const DEVICE_TOKEN_KEY = "es.deviceToken";
+export const CLEARED_DEVICE_TOKEN = "!";
 
 export function supabaseConfig(env: ImportMetaEnv = import.meta.env) {
   const url = (env.VITE_SUPABASE_URL ?? "").trim();
@@ -33,7 +34,8 @@ function isNonEmptyString(value: unknown): boolean {
 
 export function hasDeviceToken(storage: Storage | null = safeStorage()): boolean {
   try {
-    return isNonEmptyString(storage?.getItem(DEVICE_TOKEN_KEY));
+    const token = storage?.getItem(DEVICE_TOKEN_KEY);
+    return token !== CLEARED_DEVICE_TOKEN && isNonEmptyString(token);
   } catch {
     return false;
   }

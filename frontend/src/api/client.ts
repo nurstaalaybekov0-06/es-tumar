@@ -68,7 +68,7 @@ export function isDeviceRequest(pathname: string): boolean {
 interface DeviceAuthHooks {
   getToken: () => string | null;
   /** 401: токен отозван или стёрт — стереть копии и перейти на `/app/pair`. */
-  onUnauthorized: () => void;
+  onUnauthorized: (token: string) => void | Promise<void>;
 }
 
 let deviceHooks: DeviceAuthHooks | null = null;
@@ -80,20 +80,39 @@ export function setDeviceAuth(value: DeviceAuthHooks | null): void {
 /** `X-Device-Token` — только нашему API и только к `/api/device/*`; 401 → стереть токен. */
 export function createDeviceAuthMiddleware(baseUrl: string): Middleware {
   const trustedOrigin = new URL(baseUrl || "/", window.location.origin).origin;
-  const authorizedRequests = new WeakSet<Request>();
+  const authorizedRequests = new WeakMap<Request, { hooks: DeviceAuthHooks; token: string }>();
   return {
-    onRequest({ request }) {
+    onRequest({ request, schemaPath }) {
       const url = new URL(request.url);
-      if (url.origin !== trustedOrigin || !isDeviceRequest(url.pathname) || request.headers.has("X-Device-Token")) return;
-      const token = deviceHooks?.getToken();
-      if (!token) return;
+      const explicitToken = request.headers.get("X-Device-Token");
+      // Не допускаем перекодирования разделителей или публичного пути pair.
+      if (url.origin !== trustedOrigin || !isDeviceRequest(schemaPath) ||
+          !isDeviceRequest(url.pathname) || url.pathname.includes("%")) {
+        if (explicitToken === null) return;
+        const publicRequest = new Request(request);
+        publicRequest.headers.delete("X-Device-Token");
+        return publicRequest;
+      }
+      const hooks = deviceHooks;
+      const token = hooks?.getToken();
+      if (hooks && explicitToken !== null && explicitToken !== token) {
+        throw new DOMException("Device session changed", "AbortError");
+      }
+      if (!token && explicitToken === null) return;
       const privateRequest = new Request(request, { cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
-      privateRequest.headers.set("X-Device-Token", token);
-      authorizedRequests.add(privateRequest);
+      if (hooks && token) {
+        privateRequest.headers.set("X-Device-Token", token);
+        authorizedRequests.set(privateRequest, { hooks, token });
+      }
       return privateRequest;
     },
     onResponse({ request, response }) {
-      if (response.status === 401 && authorizedRequests.has(request)) deviceHooks?.onUnauthorized();
+      const auth = authorizedRequests.get(request);
+      if (response.status !== 401 || !auth || auth.hooks !== deviceHooks) return;
+      const current = auth.hooks.getToken();
+      if (!current || auth.token === current) {
+        return auth.hooks.onUnauthorized(auth.token);
+      }
     },
   };
 }

@@ -96,9 +96,12 @@ describe("API-клиент телефона пожилого: X-Device-Token и 
     await client.POST("/api/device/pair", { body: { code: "123456" } });
     await client.GET("/api/recipients");
     expect(fetch.mock.calls.map(([r]) => r.headers.get("X-Device-Token"))).toEqual(["dev-1", null, null]);
+    expect(fetch.mock.calls[0]?.[0]).toMatchObject({ cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
     const foreign = createClient<paths>({ baseUrl: "https://evil.example", fetch });
     foreign.use(createDeviceAuthMiddleware(BASE));
     await foreign.GET("/api/device/me");
+    expect(fetch.mock.calls.at(-1)?.[0].headers.get("X-Device-Token")).toBeNull();
+    await foreign.GET("/api/device/me", { headers: { "X-Device-Token": "dev-1" } });
     expect(fetch.mock.calls.at(-1)?.[0].headers.get("X-Device-Token")).toBeNull();
   });
 
@@ -108,7 +111,26 @@ describe("API-клиент телефона пожилого: X-Device-Token и 
     const { client } = deviceClient(401);
     await client.GET("/api/device/me");
     await client.POST("/api/device/pair", { body: { code: "123456" } });
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith("revoked");
+  });
+
+  it("ответ старой сессии не сбрасывает новый токен, а старое согласие не отправляет", async () => {
+    let token = "old";
+    const onUnauthorized = vi.fn();
+    setDeviceAuth({ getToken: () => token, onUnauthorized });
+    const { client, fetch } = deviceClient(401);
+    let reply!: (response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+    const pending = client.GET("/api/device/me");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    token = "new";
+    reply(new Response("{}", { status: 401 }));
+    await pending;
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    await expect(client.POST("/api/device/consent", { headers: { "X-Device-Token": "old" } }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("отличает пути телефона", () => {
