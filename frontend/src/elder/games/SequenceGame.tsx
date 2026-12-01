@@ -13,38 +13,37 @@ const OFF_MS = 300;
 const LEAD_MS = 600;
 
 /** «Повтори порядок»: сетка 3×3 плиток ≥ 90 px; подсветка 700 мс + пауза 300 мс с тихим тоном (ТЗ 8.4.1). */
-export function SequenceGame({ practice = false, onFinish }: GameProps) {
+export function SequenceGame({ practice = false, onFinish }: GameProps<"sequence">) {
   const { t } = useTranslation();
   const [state, dispatch] = useReducer(sequenceReducer, undefined, () => initialSequence(randomTarget(START_LENGTH)));
   const [lit, setLit] = useState<number | null>(null);
-  const clock = useGameClock();
+  const finished = state.phase === "done" || (practice && state.span >= START_LENGTH);
+  useGameClock<"sequence">(
+    finished ? state.lastTapAt : null,
+    (shownAt) => sequenceMetrics(state, state.lastTapAt! - shownAt),
+    onFinish,
+  );
 
   // Показ цепочки: плитки загораются по очереди, затем ждём тапы.
   useEffect(() => {
-    if (state.phase !== "show" || state.target.length === 0) return undefined;
+    if (finished || state.phase !== "show") return undefined;
+    let stopTone: (() => void) | undefined;
     const timers = state.target.flatMap((tile, i) => [
       window.setTimeout(() => {
         setLit(tile);
-        playTone(tile);
+        stopTone = playTone(tile);
       }, LEAD_MS + i * (ON_MS + OFF_MS)),
       window.setTimeout(() => setLit(null), LEAD_MS + i * (ON_MS + OFF_MS) + ON_MS),
     ]);
-    timers.push(window.setTimeout(() => dispatch({ type: "ready" }), LEAD_MS + state.target.length * (ON_MS + OFF_MS)));
-    return () => timers.forEach((id) => window.clearTimeout(id));
-  }, [state.phase, state.target]);
-
-  const finished = state.phase === "done" || (practice && state.span >= START_LENGTH);
-  useEffect(() => {
-    if (!finished) return undefined;
-    const id = window.setTimeout(
-      () => onFinish({ metrics: sequenceMetrics(state, clock.elapsed()), startedAt: clock.startDate(), finishedAt: new Date() }),
-      600,
-    );
-    return () => window.clearTimeout(id);
-  }, [clock, finished, onFinish, state]);
-
-  const tap = (tile: number) =>
-    dispatch({ type: "tap", tile, at: clock.now(), nextSame: randomTarget(state.length), nextLonger: randomTarget(state.length + 1) });
+    timers.push(window.setTimeout(
+      () => dispatch({ type: "ready", at: performance.now() }),
+      LEAD_MS + state.target.length * (ON_MS + OFF_MS),
+    ));
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      stopTone?.();
+    };
+  }, [finished, state.phase, state.target]);
 
   return (
     <div className="flex flex-col items-center gap-6">
@@ -57,20 +56,30 @@ export function SequenceGame({ practice = false, onFinish }: GameProps) {
               ? t("elder.games.again")
               : t("elder.games.yourTurn")}
       </p>
-      <div className="grid w-full max-w-sm grid-cols-3 gap-4">
+      <p role="status" className="sr-only">{lit != null && t("elder.games.tileLit", { n: lit + 1 })}</p>
+      {/* По 8 px от внешних краёв на 320 px: 3 × 90 + 2 × 16 = 302 px. */}
+      <div className="grid w-[calc(100%+1rem)] max-w-sm grid-cols-3 gap-4">
         {Array.from({ length: TILES }, (_, tile) => (
           <button
             key={tile}
             type="button"
             aria-label={t("elder.games.tile", { n: tile + 1 })}
             disabled={state.phase !== "input" || finished}
-            onClick={() => tap(tile)}
+            onClick={() => dispatch({
+              type: "tap",
+              tile,
+              at: performance.now(),
+              nextSame: randomTarget(state.length),
+              nextLonger: randomTarget(state.length + 1),
+            })}
             className={cn(
-              "aspect-square min-h-game-tile rounded-lg border-4 motion-safe:transition-colors motion-safe:duration-150",
+              "grid aspect-square min-h-game-tile min-w-game-tile place-items-center rounded-lg border-4 touch-manipulation",
               lit === tile ? "border-primary bg-apricot" : "border-ink bg-sage",
               state.phase === "input" && "active:bg-primary-soft",
             )}
-          />
+          >
+            {lit === tile && <span aria-hidden="true" className="size-6 rounded-full bg-ink" />}
+          </button>
         ))}
       </div>
     </div>

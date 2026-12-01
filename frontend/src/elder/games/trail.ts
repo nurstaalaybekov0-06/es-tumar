@@ -2,7 +2,9 @@
  * «Соедини по порядку» (ТЗ 8.4.3): 12 кругов 1–12, тапать по порядку; неверный тап — ошибка.
  * Раскладки — 10 заранее сгенерированных (`scripts/gen-trail-layouts.mjs` → `trailLayouts.json`).
  */
+import { averageInterval, durationWithinLimits, MAX_ERRORS } from "./metricLimits";
 import layouts from "./trailLayouts.json";
+import type { Metrics } from "./types";
 
 export const CIRCLES = 12;
 export const DIAMETER = 64; // px в координатах раскладки (ТЗ 8.4.3)
@@ -28,17 +30,21 @@ export function trailReducer(state: TrailState, action: { type: "tap"; n: number
   return { ...state, errors: state.errors + 1, lastError: action.n };
 }
 
-export function trailMetrics(state: TrailState, shownAt: number, layoutId: number) {
+export function trailMetrics(state: TrailState, shownAt: number, layoutId: number): Metrics["trail"] {
   const taps = state.correctAt;
   const last = taps[taps.length - 1] ?? shownAt;
   const intervals = taps.slice(1).map((t, i) => t - taps[i]!);
-  const mean = intervals.length ? intervals.reduce((a, b) => a + b, 0) / intervals.length : 1;
   return {
-    duration_ms: Math.max(1, Math.round(last - shownAt)),
-    errors: state.errors,
-    mean_inter_tap_ms: Math.max(1, Math.round(mean * 10) / 10),
-    layout_id: layoutId,
+    duration_ms: durationWithinLimits(last - shownAt),
+    errors: Math.min(MAX_ERRORS, state.errors),
+    mean_inter_tap_ms: averageInterval(intervals),
+    layout_id: normalizeLayoutId(layoutId),
   };
+}
+
+export function normalizeLayoutId(id: number): number {
+  const count = LAYOUTS.length;
+  return Number.isInteger(id) ? ((id % count) + count) % count : 0;
 }
 
 /** FNV-1a — стабильный хеш строки (одинаковый на всех телефонах). */
