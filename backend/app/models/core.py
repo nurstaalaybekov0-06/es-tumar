@@ -47,9 +47,11 @@ class CareRecipient(Base):
         CheckConstraint(in_list("support_level", SUPPORT_LEVELS), name="support_level"),
         CheckConstraint("education_years between 0 and 30", name="education_years"),
         CheckConstraint(in_list("signal_level", SIGNAL_LEVELS), name="signal_level"),
+        Index("uq_demo_recipient_per_creator", "created_by", unique=True, postgresql_where=text("is_demo")),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
+    is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     display_name: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     birth_year: Mapped[int | None] = mapped_column(Integer)
