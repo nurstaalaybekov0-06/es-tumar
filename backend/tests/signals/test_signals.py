@@ -107,7 +107,8 @@ def test_windows_60_30_14_days() -> None:
 def test_daily_life_reasons() -> None:
     assert run(Facts(medication=(79, 100))).sources["daily_life"].reasons[0].params == {"percent": 79}
     assert run(Facts(medication=(80, 100))).level == "watch"
-    assert run(Facts(medication=(79, 99))).sources["daily_life"].reasons[0].params == {"percent": 79.8}
+    # 79,8 % — ниже порога 80 %; показывается целым вниз, чтобы не выглядеть как 80 %.
+    assert run(Facts(medication=(79, 99))).sources["daily_life"].reasons[0].params == {"percent": 79}
     assert run(Facts(medication=(0, 0))).level == "watch"  # нет напоминаний — нет данных
     # 23:30 и 12:00 по Бишкеку (UTC+6)
     night = AlertFact("geofence_exit", "warning", datetime(2026, 11, 29, 17, 30, tzinfo=UTC))

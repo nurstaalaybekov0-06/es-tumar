@@ -59,8 +59,23 @@ export const routes: RouteObject[] = [
               { path: "account", lazy: () => import("@/family/AccountPage").then((m) => ({ Component: m.AccountPage })) },
               { path: "new", lazy: () => import("@/family/recipient/WizardPage").then((m) => ({ Component: m.WizardPage })) },
               {
-                path: ":rid/settings",
-                lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),
+                path: ":rid",
+                lazy: () => import("@/family/recipient/RecipientLayout").then((m) => ({ Component: m.RecipientLayout })),
+                children: [
+                  { index: true, lazy: () => import("@/family/recipient/OverviewPage").then((m) => ({ Component: m.OverviewPage })) },
+                  { path: "tests", lazy: () => import("@/family/recipient/TestsPage").then((m) => ({ Component: m.TestsPage })) },
+                  {
+                    path: "tests/clock/:id",
+                    lazy: () => import("@/family/recipient/ClockTestPage").then((m) => ({ Component: m.ClockTestPage })),
+                  },
+                  { path: "games", lazy: () => import("@/family/recipient/GamesPage").then((m) => ({ Component: m.GamesPage })) },
+                  { path: "alerts", lazy: () => import("@/family/recipient/AlertsPage").then((m) => ({ Component: m.AlertsPage })) },
+                  {
+                    path: "settings",
+                    lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),
+                  },
+                  { path: "*", lazy: () => import("@/family/FamilySoon").then((m) => ({ Component: m.FamilySoon })) },
+                ],
               },
               { path: "*", lazy: () => import("@/family/FamilySoon").then((m) => ({ Component: m.FamilySoon })) },
             ],

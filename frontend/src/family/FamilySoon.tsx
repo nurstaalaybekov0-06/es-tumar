@@ -8,7 +8,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Разделы кабинета следующих задач (обзор — 3.10); у близкого уже есть настройки. */
 export function FamilySoon() {
   const { t } = useTranslation();
-  const rid = (useParams()["*"] ?? "").split("/")[0] ?? "";
+  const params = useParams();
+  const rid = params.rid ?? (params["*"] ?? "").split("/")[0] ?? "";
   return (
     <section className="max-w-prose">
       <h1 className="font-display text-2xl font-semibold">{t("family.title")}</h1>

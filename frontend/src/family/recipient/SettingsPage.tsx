@@ -28,10 +28,8 @@ export function SettingsPage() {
   const recipient = useRecipient(rid);
   return (
     <div className="flex max-w-3xl flex-col gap-10">
-      <h1 className="font-display text-2xl font-semibold sm:text-3xl">
-        {t("family.settings.title")}
-        {recipient.data && <span className="block text-xl wrap-anywhere text-ink-muted">{recipient.data.display_name}</span>}
-      </h1>
+      {/* Имя близкого — в шапке раздела (RecipientLayout). */}
+      <h1 className="font-display text-2xl font-semibold sm:text-3xl">{t("family.settings.title")}</h1>
       {recipient.isPending ? (
         <LoadingState text={t("common.loading")} nested />
       ) : recipient.isError ? (

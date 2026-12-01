@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -214,7 +215,8 @@ def _daily_life(facts: Facts, now: datetime, tz: ZoneInfo) -> list[Reason]:
     reasons = []
     confirmed, total = facts.medication
     if total > 0 and confirmed / total < MEDICATION_MIN_ADHERENCE:
-        percent = round(100 * confirmed / total, 2)
+        # Целые проценты вниз: 79,8 % показываем как 79 %, а не 80 % (ниже порога, как и данные).
+        percent = math.floor(100 * confirmed / total)
         reasons.append(Reason("medication_adherence", _day(now, tz), False, {"percent": percent}))
     recent = [a for a in facts.alerts if a.created_at >= now - WINDOW]
     night = [a.created_at for a in recent if a.kind == "geofence_exit" and _is_night(a.created_at, tz)]
