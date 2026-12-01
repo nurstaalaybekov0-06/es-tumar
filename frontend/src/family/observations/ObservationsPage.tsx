@@ -151,7 +151,7 @@ function IadlTab() {
   const { t, i18n } = useTranslation();
   const { rid = "" } = useParams();
   const list = useQuestionnaires(rid, "iadl8");
-  const overview = useOverview(rid, i18n.language);
+  const overview = useOverview(rid, i18n.language, true);
   const [filling, setFilling] = useState(false);
   const format = useDate();
   if (filling) {

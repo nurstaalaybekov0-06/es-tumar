@@ -29,4 +29,17 @@ describe("игры: основная метрика и полоса нормы",
     expect(band?.high).toBeCloseTo(5.5 + 0.5477, 2);
     expect(normBand("sequence", [...early, ...window.slice(0, 4)])).toBeNull();
   });
+
+  it("если наблюдений недостаточно, продлевает окно до пятого результата в пределах 60 дней", () => {
+    const initial = [result(0, 9), result(2, 5), result(4, 5), result(15, 5), result(20, 5)];
+    expect(normBand("sequence", [...initial, result(59, 5), result(60, 9)])).toEqual({ low: 4.5, high: 5.5 });
+    expect(normBand("sequence", [...initial, result(30, 5, true), result(60, 5)])).toBeNull();
+  });
+
+  it("для времени использует логарифмическую шкалу нормы и переводит границы в секунды", () => {
+    const sessions = Array.from({ length: 7 }, (_, day) => ({ ...result(day, 0), game: "trail", metrics: { duration_ms: 40_000 } }));
+    const band = normBand("trail", sessions);
+    expect(band?.low).toBeCloseTo(40 * Math.exp(-0.05));
+    expect(band?.high).toBeCloseTo(40 * Math.exp(0.05));
+  });
 });

@@ -9,21 +9,20 @@ import { EmptyState, ErrorState, LoadingState } from "@/ui/states";
 import { AlertRow } from "./AlertRow";
 
 const KINDS = ["sos", "lost", "fall", "geofence_exit", "geofence_return", "missed_reminder", "decline", "clock_drop", "checkin_missed", "lost_found", "acute_change", "observation_flag", "mood_flag"] as const;
-type Kind = (typeof KINDS)[number];
 
 /** `/family/:rid/alerts` — лента тревог с фильтром по типу и «Понятно» (ТЗ 6.1). */
 export function AlertsPage() {
   const { t, i18n } = useTranslation();
   const { rid = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const kind = KINDS.includes(params.get("kind") as Kind) ? (params.get("kind") as Kind) : undefined;
+  const kind = KINDS.find((value) => value === params.get("kind"));
   const lang = i18n.language === "ky" ? "ky" : "ru";
   const feed = useInfiniteQuery({
     queryKey: ["alerts", rid, kind ?? "all", lang],
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const { data, error } = await api.GET("/api/recipients/{rid}/alerts", {
-        params: { path: { rid }, query: { kind, limit: 20, before: pageParam, lang } },
+        params: { path: { rid }, query: { kind, limit: 20, before: pageParam, lang } }, signal,
       });
       if (error || !data) throw new Error("alerts");
       return data;
@@ -38,7 +37,15 @@ export function AlertsPage() {
         <span className="font-semibold">{t("family.alerts.filter")}</span>
         <select
           value={kind ?? ""}
-          onChange={(e) => setParams(e.target.value ? { kind: e.target.value } : {}, { replace: true })}
+          onChange={(event) => {
+            const value = event.target.value;
+            setParams((current) => {
+              const next = new URLSearchParams(current);
+              if (value) next.set("kind", value);
+              else next.delete("kind");
+              return next;
+            });
+          }}
           className="min-h-control rounded-md border-2 border-control-line bg-paper px-3 text-base"
         >
           <option value="">{t("family.alerts.all")}</option>
@@ -49,7 +56,7 @@ export function AlertsPage() {
       </label>
       {feed.isPending ? (
         <LoadingState text={t("common.loading")} />
-      ) : feed.isError ? (
+      ) : feed.isLoadingError ? (
         <ErrorState message={t("family.alerts.loadError")} actions={<Button onClick={() => void feed.refetch()}>{t("common.retry")}</Button>} />
       ) : items.length === 0 ? (
         <EmptyState text={t("family.alerts.none")} />
@@ -58,13 +65,17 @@ export function AlertsPage() {
           <ul className="divide-y divide-line rounded-md border border-line bg-paper px-4">
             {items.map((a) => (
               <li key={a.id}>
-                <AlertRow alert={a} />
+                <AlertRow alert={a} rid={rid} />
               </li>
             ))}
           </ul>
+          {feed.isFetchNextPageError && <p role="alert">{t("family.alerts.moreError")}</p>}
+          {feed.isRefetchError && (
+            <ErrorState message={t("family.alerts.loadError")} actions={<Button onClick={() => void feed.refetch()}>{t("common.retry")}</Button>} />
+          )}
           {feed.hasNextPage && (
-            <Button variant="secondary" className="self-start" disabled={feed.isFetchingNextPage} onClick={() => void feed.fetchNextPage()}>
-              {t("family.alerts.more")}
+            <Button variant="secondary" className="self-start" disabled={feed.isFetching} onClick={() => void feed.fetchNextPage()}>
+              {t(feed.isFetchNextPageError ? "common.retry" : "family.alerts.more")}
             </Button>
           )}
         </>

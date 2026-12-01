@@ -8,7 +8,7 @@ export const TONE_CLASS: Record<Tone, string> = {
   ok: "bg-level-ok-bg text-level-ok-fg",
   mild: "bg-level-mild-bg text-level-mild-fg",
   notable: "bg-level-notable-bg text-level-notable-fg",
-  urgent: "bg-danger text-on-danger",
+  urgent: "bg-danger-hover text-on-danger",
   neutral: "bg-sage text-ink",
 };
 

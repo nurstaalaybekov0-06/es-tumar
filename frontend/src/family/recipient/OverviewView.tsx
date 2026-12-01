@@ -11,6 +11,7 @@ import { cn } from "@/ui/cn";
 import { JournalQuickAdd } from "../observations/JournalQuickAdd";
 import { AlertRow } from "./AlertRow";
 import { clockTone, domainTone, indexTone, signalTone, TONE_CLASS } from "./levels";
+import { overviewKey } from "./useRecipientData";
 
 const IndexChart = lazy(() => import("./IndexChart"));
 
@@ -20,7 +21,7 @@ const UNREAD_SHOWN = 3; // баннер не должен заслонять к�
 
 function Card({ title, children, className, titleId }: { title: string; children: ReactNode; className?: string; titleId?: string }) {
   return (
-    <section aria-labelledby={titleId} className={cn("flex flex-col gap-3 rounded-md border border-line bg-paper p-4 sm:p-5", className)}>
+    <section aria-labelledby={titleId} className={cn("flex min-w-0 flex-col gap-3 rounded-md border border-line bg-paper p-4 sm:p-5", className)}>
       <h2 id={titleId} className="text-lg font-semibold">
         {title}
       </h2>
@@ -29,9 +30,9 @@ function Card({ title, children, className, titleId }: { title: string; children
   );
 }
 
-function useDateFormat() {
+function useDateFormat(dateOnly = false) {
   const { i18n } = useTranslation();
-  return new Intl.DateTimeFormat(i18n.language === "ky" ? "ky-KG" : "ru-RU", { day: "numeric", month: "long" });
+  return new Intl.DateTimeFormat(i18n.language === "ky" ? "ky-KG" : "ru-RU", { day: "numeric", month: "long", timeZone: dateOnly ? "UTC" : undefined });
 }
 
 /** Обзор близкого (ТЗ 6.1): главное — карточка «Сигналы» и «Что делать дальше». */
@@ -39,39 +40,39 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
   const { t, i18n } = useTranslation();
   const r = data.recipient;
   const supervised = r.support_level === "supervised";
+  const unread = data.unread_alerts.filter((alert) => alert.severity !== "info" && !alert.acknowledged_at);
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">{t("family.tabs.overview")}</h1>
       <p className="text-ink-muted">
-        {r.active_devices === 0
-          ? t("family.overview.noDevice")
-          : r.last_seen_at
-            ? t("family.overview.lastSeen", { time: formatAgo(new Date(r.last_seen_at), i18n.language) })
-            : t("family.overview.neverSeen")}
-        {r.last_location_at && ` · ${t("family.overview.locationAt", { time: formatAgo(new Date(r.last_location_at), i18n.language) })}`}
+        {t(r.active_devices > 0 ? "family.overview.deviceConnected" : "family.overview.noDevice")}
+        {r.last_seen_at
+          ? ` · ${t("family.overview.lastSeen", { time: formatAgo(new Date(r.last_seen_at), i18n.language) })}`
+          : r.active_devices > 0 && ` · ${t("family.overview.neverSeen")}`}
+        {` · ${r.last_location_at ? t("family.overview.locationAt", { time: formatAgo(new Date(r.last_location_at), i18n.language) }) : t("family.overview.locationNone")}`}
       </p>
 
-      {data.unread_alerts.length > 0 && (
+      <SignalsCard signals={data.signals} rid={rid} />
+
+      {unread.length > 0 && (
         <section aria-labelledby="unread-title" className="rounded-md border-2 border-apricot bg-apricot-soft px-4 py-2">
           <h2 id="unread-title" className="pt-2 font-semibold">
             {t("family.overview.unreadTitle")}
           </h2>
           <ul className="divide-y divide-line">
-            {data.unread_alerts.slice(0, UNREAD_SHOWN).map((a) => (
+            {unread.slice(0, UNREAD_SHOWN).map((a) => (
               <li key={a.id}>
-                <AlertRow alert={a} compact />
+                <AlertRow alert={a} rid={rid} compact />
               </li>
             ))}
           </ul>
-          {data.unread_alerts.length > UNREAD_SHOWN && (
+          {unread.length > UNREAD_SHOWN && (
             <Link to={`/family/${rid}/alerts`} className="mb-2 flex min-h-control-small w-fit items-center rounded-sm font-semibold text-lake underline underline-offset-4 hover:text-ink">
-              {t("family.overview.moreUnread", { count: data.unread_alerts.length - UNREAD_SHOWN })}
+              {t("family.overview.moreUnread", { count: unread.length - UNREAD_SHOWN })}
             </Link>
           )}
         </section>
       )}
-
-      <SignalsCard signals={data.signals} rid={rid} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         {supervised ? (
@@ -83,7 +84,7 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
           </>
         ) : (
           <>
-            <IndexCard data={data} />
+            <IndexCard data={data} rid={rid} />
             <ClockCard data={data} rid={rid} />
             <DomainsCard data={data} />
             <ObservationsCard data={data} rid={rid} />
@@ -108,7 +109,7 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
           <ul className="divide-y divide-line">
             {data.recent_alerts.map((a) => (
               <li key={a.id}>
-                <AlertRow alert={a} compact />
+                <AlertRow alert={a} rid={rid} compact />
               </li>
             ))}
           </ul>
@@ -146,7 +147,7 @@ function SignalsCard({ signals, rid }: { signals: Schemas["SignalsOut"]; rid: st
                   s.status === "warn" ? TONE_CLASS.notable : s.status === "ok" ? TONE_CLASS.ok : TONE_CLASS.neutral,
                 )}
               >
-                {s.status === "warn" ? "!" : s.status === "ok" ? "✓" : "—"}
+                {s.status === "warn" ? "⚠" : s.status === "ok" ? "✓" : "—"}
               </span>
               <div>
                 <p className="font-semibold">{s.title}</p>
@@ -163,7 +164,7 @@ function SignalsCard({ signals, rid }: { signals: Schemas["SignalsOut"]; rid: st
             </li>
           ))}
         </ul>
-        <ButtonLink to={`/family/${rid}/next-steps`} size="lg" className="self-start max-sm:w-full" variant={signals.level === "urgent" ? "danger" : "primary"}>
+        <ButtonLink to={`/family/${rid}/next-steps`} size="lg" className={cn("self-start max-sm:w-full", signals.level === "urgent" && "bg-danger-hover hover:bg-danger-hover")} variant={signals.level === "urgent" ? "danger" : "primary"}>
           {t("family.overview.nextSteps")}
         </ButtonLink>
       </div>
@@ -171,11 +172,17 @@ function SignalsCard({ signals, rid }: { signals: Schemas["SignalsOut"]; rid: st
   );
 }
 
-function IndexCard({ data }: { data: Overview }) {
+function IndexCard({ data, rid }: { data: Overview; rid: string }) {
   const { t } = useTranslation();
   const index = data.index;
-  const format = useDateFormat();
+  const format = useDateFormat(true);
   const trend = index.trend;
+  const points = index.points.flatMap(({ day, value }) => value == null ? [] : [{ day, value }]);
+  const waiting = index.baseline_ready || index.sessions_to_baseline === 0
+    ? t("family.overview.indexNoCurrentValue")
+    : index.sessions_to_baseline == null
+      ? t("family.overview.collectingUnknown")
+      : t("family.overview.collecting", { count: index.sessions_to_baseline });
   return (
     <Card title={t("family.overview.indexTitle")} className="lg:col-span-2">
       {index.baseline_ready && index.value != null ? (
@@ -192,34 +199,39 @@ function IndexCard({ data }: { data: Overview }) {
           </p>
         </div>
       ) : (
-        <p className="text-lg">
-          {index.sessions_to_baseline == null
-            ? t("family.overview.collectingUnknown")
-            : t("family.overview.collecting", { count: index.sessions_to_baseline })}
-        </p>
+        <p className="text-lg">{waiting}</p>
       )}
       <p className="text-sm text-ink-muted">{t("family.overview.indexCaption")}</p>
-      <h3 className="mt-2 font-semibold">{t("family.overview.chartTitle")}</h3>
-      {index.points.some((p) => p.value != null) ? (
+      {points.length > 0 ? (
         <>
+          <h3 className="mt-2 font-semibold">{t("family.overview.chartTitle")}</h3>
           <Suspense fallback={<div className="h-56 rounded-md bg-sage sm:h-64" />}>
-            <IndexChart index={index} />
+            <IndexChart index={index} rid={rid} />
           </Suspense>
           <p className="text-sm text-ink-muted">{t("family.overview.chartBand")}</p>
-          {index.checks.length > 0 && (
-            <ul className="flex flex-wrap gap-2 text-sm">
-              {index.checks.map((c) => (
-                <li key={c.clock_test_id}>
-                  <Link to={`tests/clock/${c.clock_test_id}`} className="flex min-h-control-small items-center rounded-full border border-lake px-3 text-lake hover:bg-lake-soft">
-                    {t("family.overview.chartCheck")}: {format.format(new Date(c.day))} · {t("family.tests.score", { total: c.total })}
-                  </Link>
-                </li>
+          <details className="text-sm">
+            <summary className="min-h-control-small cursor-pointer py-2 font-semibold text-lake">{t("family.overview.chartValues")}</summary>
+            <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+              {[...points].reverse().map((point) => (
+                <div key={point.day} className="flex justify-between gap-2 border-b border-line py-1">
+                  <dt><time dateTime={point.day}>{format.format(new Date(point.day))}</time></dt>
+                  <dd className="font-semibold tabular-nums">{Math.round(point.value)}</dd>
+                </div>
               ))}
-            </ul>
-          )}
+            </dl>
+          </details>
         </>
-      ) : (
-        <p className="text-ink-muted">{t("family.overview.chartEmpty")}</p>
+      ) : !index.baseline_ready && index.sessions_to_baseline !== 0 && <p className="text-ink-muted">{t("family.overview.chartEmpty")}</p>}
+      {index.checks.length > 0 && (
+        <ul aria-label={t("family.overview.chartChecks")} className="flex flex-wrap gap-2 text-sm">
+          {index.checks.map((c) => (
+            <li key={c.clock_test_id}>
+              <Link to={`/family/${rid}/tests/clock/${c.clock_test_id}`} className="flex min-h-control-small items-center rounded-full border border-lake px-3 text-lake hover:bg-lake-soft">
+                {t("family.overview.chartCheck")} · {format.format(new Date(c.day))} · {t("family.tests.score", { total: c.total })}
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   );
@@ -252,16 +264,24 @@ function ClockCard({ data, rid }: { data: Overview; rid: string }) {
   const clock = data.last_clock_test;
   const request = useMutation({
     mutationFn: async () => {
-      const { error } = await api.POST("/api/recipients/{rid}/request-test", { params: { path: { rid } } });
-      if (error) throw new Error("request-test");
+      const { data, error } = await api.POST("/api/recipients/{rid}/request-test", { params: { path: { rid } } });
+      if (error || !data) throw new Error("request-test");
+      return data;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["overview", rid] }),
+    onSuccess: async ({ test_requested_at }) => {
+      const queryKey = overviewKey(rid);
+      const fetching = { queryKey, fetchStatus: "fetching" } as const;
+      const inFlight = queryClient.getQueryCache().findAll(fetching).map((query) => query.queryKey);
+      await queryClient.cancelQueries(fetching);
+      queryClient.setQueriesData<Overview>({ queryKey }, (view) => view && { ...view, test_requested_at });
+      await Promise.all(inFlight.map((key) => queryClient.invalidateQueries({ queryKey: key, exact: true })));
+    },
   });
   return (
     <Card title={t("family.overview.clockTitle")}>
       {clock ? (
-        <Link to={`tests/clock/${clock.id}`} className="flex items-center gap-4 rounded-md hover:bg-sage">
-          {clock.thumbnail && <img src={clock.thumbnail} alt="" width={96} height={96} className="size-24 rounded-md border border-line bg-paper" />}
+        <Link to={`/family/${rid}/tests/clock/${clock.id}`} className="flex items-center gap-4 rounded-md hover:bg-sage">
+          {clock.thumbnail && <img src={clock.thumbnail} alt="" width={96} height={96} loading="lazy" className="size-24 shrink-0 rounded-md border border-line bg-paper" />}
           <span className="flex flex-col gap-1">
             <span className={cn("w-fit rounded-md px-2 text-xl font-semibold", TONE_CLASS[clockTone(clock.level)])}>
               {t("family.overview.clockScore", { total: clock.total })}
@@ -287,6 +307,7 @@ function ClockCard({ data, rid }: { data: Overview; rid: string }) {
             {t("family.overview.requestTest")}
           </Button>
         ))}
+      {request.isError && <p role="alert">{t("family.overview.requestError")}</p>}
     </Card>
   );
 }
@@ -326,10 +347,10 @@ function MedicationCard({ data }: { data: Overview }) {
         <ul className="flex flex-col gap-1">
           {meds.today.map((e) => (
             <li key={e.id} className="flex justify-between gap-3">
-              <span>
+              <span className="min-w-0 wrap-anywhere">
                 {time.format(new Date(e.scheduled_for))} — {e.title}
               </span>
-              <span className={cn("font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
+              <span className={cn("text-end font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
                 {t(`family.overview.medStatus.${e.status}`)}
               </span>
             </li>

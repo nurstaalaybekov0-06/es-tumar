@@ -7,8 +7,9 @@ export function recipientKey(rid: string) {
 }
 
 /** Профиль близкого (`GET /recipients/{rid}`); чужой — 404 → ошибка запроса. */
-export function useRecipient(rid: string) {
+export function useRecipient(rid: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: recipientKey(rid),
     queryFn: async ({ signal }): Promise<Schemas["RecipientOut"]> => {
       const { data, error } = await api.GET("/api/recipients/{rid}", { params: { path: { rid } }, signal });
