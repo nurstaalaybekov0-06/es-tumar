@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/ui/cn";
 
-import { useGameClock } from "../games/useGameClock";
 import { BigButton } from "../ui/BigButton";
 import { SpokenHeading } from "./SpokenHeading";
 import { MEMORIZE_MS, RECALL_PICK, recallGrid, recallMetrics, type RecallSet } from "./recall";
+import { useStopwatch } from "./useStopwatch";
 
 /** Запоминание (ТЗ 8.2): 3 картинки ≥ 96 px вместе 8 секунд с озвучкой, затем — дальше по проверке. */
 export function RecallMemorize({ set, onDone }: { set: RecallSet; onDone: () => void }) {
@@ -38,7 +38,7 @@ export function RecallChoose({ set, onDone }: {
   const { t } = useTranslation();
   const [grid] = useState(() => recallGrid(set));
   const [selected, setSelected] = useState<string[]>([]);
-  const clock = useGameClock();
+  const clock = useStopwatch();
   const toggle = (emoji: string) =>
     setSelected((current) =>
       current.includes(emoji) ? current.filter((e) => e !== emoji) : current.length < RECALL_PICK ? [...current, emoji] : current,

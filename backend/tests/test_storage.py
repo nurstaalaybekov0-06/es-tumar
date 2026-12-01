@@ -149,3 +149,58 @@ async def test_only_local_storage_without_credentials_can_skip_deletion() -> Non
         unconfigured = storage.create_storage(url, key, bucket, allow_unconfigured=allow)
         with pytest.raises(storage.StorageError):
             await unconfigured.delete_prefix(PREFIX)
+
+
+SIGNED = "/object/sign/es-private/recipients/r/a.jpg?token=t"
+
+
+async def test_upload_sign_and_delete_objects() -> None:
+    seen: list[tuple[str, str, dict[str, str], bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, dict(request.headers), request.content))
+        if request.url.path.endswith("/object/sign/es-private"):
+            body = json.loads(request.content)
+            assert body["expiresIn"] == storage.SIGNED_URL_TTL_S
+            return httpx.Response(
+                200,
+                json=[
+                    {"path": "recipients/r/a.jpg", "signedURL": SIGNED},
+                    {"path": "recipients/r/gone.m4a", "signedURL": None, "error": "Object not found"},
+                ],
+            )
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        s = storage.SupabaseStorage("https://x.supabase.co", "sb_secret_k", "es-private", client)
+        await s.upload("recipients/r/a.jpg", b"jpeg", "image/jpeg")
+        urls = await s.signed_urls(["recipients/r/a.jpg", "recipients/r/gone.m4a"])
+        await s.delete(["recipients/r/a.jpg"])
+        await s.delete([])
+
+    assert urls == {"recipients/r/a.jpg": f"https://x.supabase.co/storage/v1{SIGNED}"}
+    method, path, headers, content = seen[0]
+    assert (method, path, content) == ("POST", "/storage/v1/object/es-private/recipients/r/a.jpg", b"jpeg")
+    assert headers["content-type"] == "image/jpeg" and headers["x-upsert"] == "true"
+    assert headers["apikey"] == "sb_secret_k" and "authorization" not in headers
+    assert seen[2][:2] == ("DELETE", "/storage/v1/object/es-private")
+    assert json.loads(seen[2][3]) == {"prefixes": ["recipients/r/a.jpg"]}
+    assert len(seen) == 3  # пустое удаление — без запроса
+
+
+async def test_storage_errors_and_unconfigured() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        s = storage.SupabaseStorage("https://x.supabase.co", "sb_secret_k", "es-private", client)
+        with pytest.raises(storage.StorageError):
+            await s.upload("recipients/r/a.jpg", b"x", "image/jpeg")
+        with pytest.raises(storage.StorageError):
+            await s.delete(["recipients/r/a.jpg"])
+        assert await s.signed_urls(["recipients/r/a.jpg"]) == {}
+
+    unconfigured = storage.create_storage("", "", "es-private")
+    with pytest.raises(storage.StorageError):
+        await unconfigured.upload("recipients/r/a.jpg", b"x", "image/jpeg")
+    assert await unconfigured.signed_urls(["recipients/r/a.jpg"]) == {}

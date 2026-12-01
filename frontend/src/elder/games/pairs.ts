@@ -1,3 +1,6 @@
+import { durationWithinLimits, MAX_PAIR_MOVES } from "./metricLimits";
+import type { Metrics } from "./types";
+
 /**
  * «Найди пару» (ТЗ 8.4.2): 12 карточек, 6 пар. Ход — открыть две карточки. `efficiency = 6 / moves`.
  * Персеверативная ошибка — неудачный ход, где обе карточки уже открывались раньше и пара второй карточки уже была видна.
@@ -12,13 +15,14 @@ export interface PairsState {
   seenAtMoveStart: number[]; // что было видно до начала текущего хода
   moves: number;
   perseverativeErrors: number;
+  lastMoveAt: number | null;
   waitingClose: boolean; // две несовпавшие открыты — закроются через 1 с
 }
 
-export type PairsAction = { type: "flip"; card: number } | { type: "close" };
+export type PairsAction = { type: "flip"; card: number; at: number } | { type: "close" };
 
 export function initialPairs(symbols: string[]): PairsState {
-  return { symbols, open: [], matched: [], seen: [], seenAtMoveStart: [], moves: 0, perseverativeErrors: 0, waitingClose: false };
+  return { symbols, open: [], matched: [], seen: [], seenAtMoveStart: [], moves: 0, perseverativeErrors: 0, lastMoveAt: null, waitingClose: false };
 }
 
 export function pairsDone(state: PairsState): boolean {
@@ -43,7 +47,7 @@ export function pairsReducer(state: PairsState, action: PairsAction): PairsState
   const before = state.seenAtMoveStart;
   const seen = state.seen.includes(card) ? state.seen : [...state.seen, card];
   if (state.symbols[first] === state.symbols[card]) {
-    return { ...state, open: [], matched: [...state.matched, first, card], seen, moves };
+    return { ...state, open: [], matched: [...state.matched, first, card], seen, moves, lastMoveAt: action.at };
   }
   const partner = state.symbols.findIndex((s, i) => s === state.symbols[card] && i !== card);
   // Обе карточки открывались до этого хода, и пара второй тоже уже была видна — человек мог знать, где она.
@@ -53,28 +57,32 @@ export function pairsReducer(state: PairsState, action: PairsAction): PairsState
     open: [first, card],
     seen,
     moves,
+    lastMoveAt: action.at,
     perseverativeErrors: state.perseverativeErrors + (perseverative ? 1 : 0),
     waitingClose: true,
   };
 }
 
 /** Колода: 6 случайных символов из пула, каждый дважды, перемешано. */
-export function makeDeck(pool: readonly string[], random: () => number = Math.random): string[] {
-  const picked = [...pool].sort(() => random() - 0.5).slice(0, PAIR_COUNT);
-  const deck = [...picked, ...picked];
-  for (let i = deck.length - 1; i > 0; i -= 1) {
+function shuffle(symbols: string[], random: () => number): string[] {
+  for (let i = symbols.length - 1; i > 0; i -= 1) {
     const j = Math.floor(random() * (i + 1));
-    [deck[i], deck[j]] = [deck[j]!, deck[i]!];
+    [symbols[i], symbols[j]] = [symbols[j]!, symbols[i]!];
   }
-  return deck;
+  return symbols;
 }
 
-export function pairsMetrics(state: PairsState, durationMs: number) {
-  const moves = Math.max(PAIR_COUNT, state.moves);
+export function makeDeck(pool: readonly string[], random: () => number = Math.random): string[] {
+  const picked = shuffle([...pool], random).slice(0, PAIR_COUNT);
+  return shuffle([...picked, ...picked], random);
+}
+
+export function pairsMetrics(state: PairsState, durationMs: number): Metrics["pairs"] {
+  const moves = Math.min(MAX_PAIR_MOVES, Math.max(PAIR_COUNT, state.moves));
   return {
     moves,
-    efficiency: Math.round((PAIR_COUNT / moves) * 10000) / 10000,
+    efficiency: PAIR_COUNT / moves,
     perseverative_errors: Math.min(state.perseverativeErrors, moves - PAIR_COUNT),
-    duration_ms: Math.max(1, Math.round(durationMs)),
+    duration_ms: durationWithinLimits(durationMs),
   };
 }

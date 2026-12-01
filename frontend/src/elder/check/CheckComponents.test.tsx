@@ -103,6 +103,10 @@ describe("вспоминание картинок (ТЗ 8.2)", () => {
   it("«Готово» активна только при 3 выбранных; больше 3 не выбрать", () => {
     const set = recallSet(0);
     const onDone = vi.fn();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const startedAt = new Date("2026-12-01T11:00:00Z");
+    const finishedAt = new Date("2026-12-01T11:00:05Z");
+    vi.setSystemTime(startedAt);
     render(<RecallChoose set={set} onDone={onDone} />);
     const ready = screen.getByRole("button", { name: "Готово" });
     expect(ready).toBeDisabled();
@@ -113,8 +117,12 @@ describe("вспоминание картинок (ТЗ 8.2)", () => {
     expect(ready).toBeEnabled();
     click(set.distractors[1]!); // четвёртая не выбирается
     expect(screen.getByRole("button", { name: set.distractors[1]! })).toHaveAttribute("aria-pressed", "false");
+    vi.setSystemTime(finishedAt);
     fireEvent.click(ready);
-    expect(onDone.mock.calls[0]![0]).toMatchObject({ hits: 2 });
+    expect(onDone).toHaveBeenCalledWith(
+      expect.objectContaining({ hits: 2 }),
+      { startedAt, finishedAt },
+    );
   });
 });
 

@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/ui/cn";
 
-import { useGameClock } from "../games/useGameClock";
 import { BigButton } from "../ui/BigButton";
 import { isOrientationAnswer, localParts, ORIENTATION_ORDER, PARTS, SEASONS, yearOptions, type OrientationAnswers, type OrientationKey } from "./orientation";
 import { SpokenHeading } from "./SpokenHeading";
+import { useStopwatch } from "./useStopwatch";
 
 const SEASON_ICON = { winter: "❄️", spring: "🌷", summer: "☀️", autumn: "🍂" } as const;
 
@@ -28,7 +28,7 @@ export function OrientationTest({ timeZone, onDone }: {
   const [started, setStarted] = useState(false);
   const [index, setIndex] = useState(0);
   const progress = useRef({ index: 0, wrong: [] as OrientationKey[], answerMs: [] as number[], askedAt: 0, startedAt: new Date() });
-  const clock = useGameClock();
+  const clock = useStopwatch();
   const locale = i18n.language === "ky" ? "ky-KG" : "ru-RU";
   const [years, setYears] = useState<number[]>([]);
   const weekdays = useMemo(() => {

@@ -1,13 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import layoutsFile from "./trailLayouts.json";
 import { initialPairs, makeDeck, pairsDone, pairsMetrics, pairsReducer, type PairsState } from "./pairs";
 import { initialSequence, MAX_LENGTH, randomTarget, sequenceMetrics, sequenceReducer, type SequenceState } from "./sequence";
-import { CIRCLES, DIAMETER, initialTrail, LAYOUTS, layoutOfDay, MIN_DISTANCE, pathLength, trailMetrics, trailReducer } from "./trail";
+import { CIRCLES, DIAMETER, fnv1a, initialTrail, LAYOUTS, layoutOfDay, MIN_DISTANCE, pathLength, trailMetrics, trailReducer } from "./trail";
 
 function play(state: SequenceState, target: number[], taps: number[], start = 0): SequenceState {
   let s = sequenceReducer(state, { type: "show", target });
-  s = sequenceReducer(s, { type: "ready" });
+  s = sequenceReducer(s, { type: "ready", at: start });
   taps.forEach((tile, i) => {
     s = sequenceReducer(s, { type: "tap", tile, at: start + i * 500 });
   });
@@ -49,6 +52,23 @@ describe("«Повтори порядок» (ТЗ 8.4.1)", () => {
     expect(sequenceMetrics(s, 60_000)).toEqual({ span: 3, errors: 0, mean_inter_tap_ms: 500, duration_ms: 60_000 });
   });
 
+  it("две ошибки первым тапом: измеряет время от окончания показа", () => {
+    const s = play(initialSequence(), [0, 1], []);
+    const firstError = sequenceReducer(s, { type: "tap", tile: 3, at: 1800, nextSame: [1, 0] });
+    const ready = sequenceReducer(firstError, { type: "ready", at: 4400 });
+    const secondError = sequenceReducer(ready, { type: "tap", tile: 3, at: 5200 });
+    expect(sequenceMetrics(secondError, 5200)).toEqual({
+      span: 0, errors: 2, mean_inter_tap_ms: 1300, duration_ms: 5200,
+    });
+  });
+
+  it("отсекание интервалов и длительности по границам GameResultIn", () => {
+    let s = sequenceReducer(initialSequence([0, 1]), { type: "ready", at: 0 });
+    s = sequenceReducer(s, { type: "tap", tile: 0, at: 1000 });
+    s = sequenceReducer(s, { type: "tap", tile: 1, at: 3 * 86400_000, nextLonger: [1, 2, 3] });
+    expect(sequenceMetrics(s, 3 * 86400_000)).toMatchObject({ mean_inter_tap_ms: 60_000, duration_ms: 86400_000 });
+  });
+
   it("случайная цепочка не повторяет плитку подряд", () => {
     let i = 0;
     const values = [0.1, 0.1, 0.5, 0.5, 0.9];
@@ -60,7 +80,7 @@ describe("«Повтори порядок» (ТЗ 8.4.1)", () => {
 function flips(state: PairsState, cards: number[]): PairsState {
   let s = state;
   for (const card of cards) {
-    s = pairsReducer(s, { type: "flip", card });
+    s = pairsReducer(s, { type: "flip", card, at: 1000 });
     if (s.waitingClose) s = pairsReducer(s, { type: "close" });
   }
   return s;
@@ -76,10 +96,11 @@ describe("«Найди пару» (ТЗ 8.4.2)", () => {
   });
 
   it("несовпавшие закрываются; ход считается", () => {
-    let s = pairsReducer(initialPairs(deck), { type: "flip", card: 0 });
-    s = pairsReducer(s, { type: "flip", card: 1 });
+    let s = pairsReducer(initialPairs(deck), { type: "flip", card: 0, at: 100 });
+    expect(pairsReducer(s, { type: "flip", card: 0, at: 150 })).toBe(s);
+    s = pairsReducer(s, { type: "flip", card: 1, at: 200 });
     expect(s).toMatchObject({ open: [0, 1], waitingClose: true, moves: 1 });
-    expect(pairsReducer(s, { type: "flip", card: 2 })).toBe(s); // пока открыты две — третья не открывается
+    expect(pairsReducer(s, { type: "flip", card: 2, at: 250 })).toBe(s); // пока открыты две — третья не открывается
     expect(pairsReducer(s, { type: "close" })).toMatchObject({ open: [], waitingClose: false });
   });
 
@@ -96,7 +117,22 @@ describe("«Найди пару» (ТЗ 8.4.2)", () => {
   it("efficiency = 6 / moves", () => {
     const s = flips(initialPairs(deck), [0, 1, 0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11]);
     expect(pairsMetrics(s, 1).moves).toBe(7);
-    expect(pairsMetrics(s, 1).efficiency).toBeCloseTo(6 / 7, 4);
+    expect(pairsMetrics(s, 1).efficiency).toBe(6 / 7);
+  });
+
+  it("персеверация зависит от ранее открытой пары именно второй карточки", () => {
+    const s = flips(initialPairs(deck), [0, 1, 7, 2]);
+    expect(flips(s, [1, 0]).perseverativeErrors).toBe(0);
+    expect(flips(s, [0, 1]).perseverativeErrors).toBe(1);
+    expect(flips(s, [1, 6]).perseverativeErrors).toBe(0);
+    expect(flips(s, [7, 1]).perseverativeErrors).toBe(0);
+  });
+
+  it("при насыщении moves сохраняются точный коэффициент и допустимое число ошибок", () => {
+    const s = { ...initialPairs(deck), moves: 1300, perseverativeErrors: 1100 };
+    expect(pairsMetrics(s, 2 * 86400_000)).toEqual({
+      moves: 1000, efficiency: 6 / 1000, perseverative_errors: 994, duration_ms: 86400_000,
+    });
   });
 
   it("колода — 6 пар из пула", () => {
@@ -133,6 +169,33 @@ describe("«Соедини по порядку» (ТЗ 8.4.3)", () => {
     }
   });
 
+  it("все области нажатия (80 px) помещаются от 320 до 430 px, расстояния и длина пути сохраняются в масштабе", () => {
+    for (const viewport of [320, 360, 375, 390, 430]) {
+      const width = Math.min(viewport - 16, 340);
+      const scale = width / layoutsFile.box.width;
+      for (const layout of LAYOUTS) {
+        const points = layout.map(({ x, y }) => ({ x: x * scale, y: y * scale }));
+        for (const [i, p] of points.entries()) {
+          expect(p.x).toBeGreaterThanOrEqual(40);
+          expect(p.x).toBeLessThanOrEqual(width - 40);
+          expect(p.y).toBeGreaterThanOrEqual(40);
+          expect(p.y).toBeLessThanOrEqual(layoutsFile.box.height * scale - 40);
+          for (const q of points.slice(i + 1)) {
+            expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThanOrEqual(MIN_DISTANCE);
+          }
+        }
+        const target = layoutsFile.target_length * scale;
+        expect(Math.abs(pathLength(points) - target)).toBeLessThanOrEqual(0.1 * target);
+      }
+    }
+  });
+
+  it("генератор воспроизводит JSON раскладок побайтно", () => {
+    const script = resolve("scripts/gen-trail-layouts.mjs");
+    expect(execFileSync(process.execPath, [script], { encoding: "utf8" }))
+      .toBe(readFileSync(resolve("src/elder/games/trailLayouts.json"), "utf8"));
+  }, 10_000);
+
   it("раскладка дня стабильна и в диапазоне 0–9", () => {
     const a = layoutOfDay("r1", "2026-12-01");
     expect(a).toBe(layoutOfDay("r1", "2026-12-01"));
@@ -140,6 +203,15 @@ describe("«Соедини по порядку» (ТЗ 8.4.3)", () => {
     expect(a).toBeLessThan(10);
     const days = new Set(Array.from({ length: 30 }, (_, i) => layoutOfDay("r1", `2026-12-${String(i + 1).padStart(2, "0")}`)));
     expect(days.size).toBeGreaterThan(3);
+    expect(fnv1a("hello")).toBe(0x4f9f2cab);
+    expect(a).toBe(fnv1a("r12026-12-01") % LAYOUTS.length);
+  });
+
+  it("метрики очень долгого Trail укладываются в GameResultIn", () => {
+    const s = { ...initialTrail(), correctAt: [0, 200_000_000], errors: 11_000_000 };
+    expect(trailMetrics(s, 0, 12)).toEqual({
+      duration_ms: 86400_000, errors: 10_000_000, mean_inter_tap_ms: 60_000, layout_id: 2,
+    });
   });
 
   it("неверный тап — ошибка; метрики от появления до последнего верного тапа", () => {

@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from "react";
 
 /**
  * Маленький безопасный Markdown для текстов `content/*` (ТЗ 8.24.3): заголовки `##`/`###`, абзацы, списки `-` и `1.`,
- * **жирный**. Без HTML: всё выводится через React, разметку из текста нельзя внедрить.
+ * **жирный**. HTML и синтаксис ссылок остаются текстом. Интерактивные ссылки задаёт вызывающий компонент.
  */
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
@@ -28,10 +28,11 @@ export function Markdown({ source, headingClassName = "text-xl font-semibold" }:
       i += 1;
     } else if (/^(- |\d+\. )/.test(line)) {
       const ordered = /^\d+\. /.test(line);
+      const prefix = ordered ? /^\d+\. / : /^- /;
       const items: ReactNode[] = [];
       const start = i;
-      while (i < lines.length && /^(- |\d+\. )/.test(lines[i] ?? "")) {
-        items.push(<li key={i}>{inline((lines[i] ?? "").replace(/^(- |\d+\. )/, ""))}</li>);
+      while (i < lines.length && prefix.test(lines[i] ?? "")) {
+        items.push(<li key={i}>{inline((lines[i] ?? "").replace(prefix, ""))}</li>);
         i += 1;
       }
       blocks.push(

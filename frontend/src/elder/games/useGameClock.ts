@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
-/** Время игры: отсчёт с момента показа (после монтирования), без нечистых вызовов при рендере. */
-export function useGameClock() {
-  const started = useRef<number | null>(null);
-  const startedAt = useRef<Date | null>(null);
-  useEffect(() => {
-    started.current = performance.now();
-    startedAt.current = new Date();
+import type { DailyGame, GameResult, Metrics } from "./types";
+
+/** Фиксирует время появления поля и выдаёт результат один раз, сразу после завершения. */
+export function useGameClock<G extends DailyGame>(
+  finishTick: number | null,
+  metrics: (startTick: number) => Metrics[G],
+  onFinish: (result: GameResult<G>) => void,
+) {
+  const start = useRef<{ tick: number; date: number } | null>(null);
+  const reported = useRef(false);
+
+  useLayoutEffect(() => {
+    start.current ??= { tick: performance.now(), date: Date.now() };
   }, []);
-  const now = useCallback(() => performance.now(), []);
-  const elapsed = useCallback(() => performance.now() - (started.current ?? performance.now()), []);
-  const shownAt = useCallback(() => started.current ?? performance.now(), []);
-  const startDate = useCallback(() => startedAt.current ?? new Date(), []);
-  return { now, elapsed, shownAt, startDate };
+
+  useLayoutEffect(() => {
+    if (finishTick == null || !start.current || reported.current) return;
+    const { tick, date } = start.current;
+    reported.current = true;
+    onFinish({
+      metrics: metrics(tick),
+      startedAt: new Date(date),
+      finishedAt: new Date(date + Math.round(finishTick - tick)),
+    });
+  }, [finishTick, metrics, onFinish]);
 }

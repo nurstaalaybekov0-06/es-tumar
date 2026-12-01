@@ -23,9 +23,24 @@ class StorageError(Exception):
     pass
 
 
+SIGNED_URL_TTL_S = 3600  # подписанные ссылки живут 1 ч (ТЗ 9)
+
+
 class Storage(Protocol):
     async def delete_prefix(self, prefix: str) -> int:
         """Удалить все объекты с префиксом; вернуть их количество."""
+        ...
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        """Записать объект (с заменой)."""
+        ...
+
+    async def delete(self, paths: list[str]) -> None:
+        """Удалить объекты по точным путям."""
+        ...
+
+    async def signed_urls(self, paths: list[str]) -> dict[str, str]:
+        """Подписанные ссылки на чтение; пути без ссылки (ошибка или нет хранилища) в ответ не попадают."""
         ...
 
 
@@ -41,6 +56,16 @@ class UnconfiguredStorage:
         if not self._allow_delete:
             raise StorageError("Storage is not configured")
         return 0
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        raise StorageError("Storage is not configured")
+
+    async def delete(self, paths: list[str]) -> None:
+        if paths and not self._allow_delete:
+            raise StorageError("Storage is not configured")
+
+    async def signed_urls(self, paths: list[str]) -> dict[str, str]:
+        return {}
 
 
 class SupabaseStorage:
@@ -98,6 +123,63 @@ class SupabaseStorage:
                 return await self._delete_files(self._client, folder)
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
                 return await self._delete_files(client, folder)
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        content: bytes | None = None,
+        json: object = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        all_headers = {**self._headers, **(headers or {})}
+        if self._client is not None:
+            return await self._client.request(method, url, content=content, json=json, headers=all_headers)
+        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
+            return await client.request(method, url, content=content, json=json, headers=all_headers)
+
+    async def upload(self, path: str, data: bytes, content_type: str) -> None:
+        try:
+            resp = await self._request(
+                "POST",
+                f"{self._base}/object/{self._bucket}/{path}",
+                content=data,
+                headers={"Content-Type": content_type, "x-upsert": "true"},
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise StorageError("Upload failed") from exc
+
+    async def delete(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        try:
+            resp = await self._request(
+                "DELETE", f"{self._base}/object/{self._bucket}", json={"prefixes": paths}
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise StorageError("Delete failed") from exc
+
+    async def signed_urls(self, paths: list[str]) -> dict[str, str]:
+        if not paths:
+            return {}
+        try:
+            resp = await self._request(
+                "POST",
+                f"{self._base}/object/sign/{self._bucket}",
+                json={"expiresIn": SIGNED_URL_TTL_S, "paths": paths},
+            )
+            resp.raise_for_status()
+            items = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return {}  # без ссылок экран покажет напоминание без фото и голоса
+        return {
+            item["path"]: f"{self._base}{item['signedURL']}"
+            for item in items
+            if isinstance(item, dict) and item.get("path") and item.get("signedURL") and not item.get("error")
+        }
 
     async def _delete_files(self, client: httpx.AsyncClient, folder: str) -> int:
         # Собираем список до удаления, чтобы смещение страниц не менялось из-за наших удалений.

@@ -16,23 +16,17 @@ export function questionnairesKey(rid: string, kind: "iqcode16" | "iadl8") {
   return ["questionnaires", rid, kind] as const;
 }
 
-export function useQuestionnaires(rid: string, kind: "iqcode16" | "iadl8") {
-  return useQuery({
-    queryKey: questionnairesKey(rid, kind),
-    queryFn: async (): Promise<Schemas["QuestionnaireOut"][]> => {
-      const { data, error } = await api.GET("/api/recipients/{rid}/questionnaires", { params: { path: { rid }, query: { kind } } });
-      if (error || !data) throw new Error("questionnaires");
-      return data;
-    },
-  });
+export function signalsKey(rid: string) {
+  return ["signals", rid] as const;
 }
 
-export function useMe() {
+export function useQuestionnaires(rid: string, kind: "iqcode16" | "iadl8", enabled = true) {
   return useQuery({
-    queryKey: ["me"],
-    queryFn: async () => {
-      const { data, error } = await api.GET("/api/me");
-      if (error || !data) throw new Error("me");
+    enabled,
+    queryKey: questionnairesKey(rid, kind),
+    queryFn: async ({ signal }): Promise<Schemas["QuestionnaireOut"][]> => {
+      const { data, error } = await api.GET("/api/recipients/{rid}/questionnaires", { params: { path: { rid }, query: { kind } }, signal });
+      if (error || !data) throw new Error("questionnaires");
       return data;
     },
   });

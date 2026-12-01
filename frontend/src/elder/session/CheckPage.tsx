@@ -109,7 +109,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <OrientationTest
           timeZone={timeZone}
           onDone={(metrics, timing) => {
-            if (complete("orientation", (id) => saveGame("orientation", id, { ...timing, metrics: { ...metrics } }))) advance();
+            if (complete("orientation", (id) => saveGame("orientation", id, { ...timing, metrics }))) advance();
           }}
         />
       )}
