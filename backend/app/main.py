@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import dev, device, device_sessions, public
+from app.api import dev, device, device_sessions, internal, public
 from app.api.deps import UserRateLimiter
 from app.api.family import (
     account,
@@ -33,6 +35,7 @@ from app.errors import (
 )
 from app.ml.digits import load_recognizer
 from app.security import TokenVerifier
+from app.services.scheduler import run_periodically
 from app.services.storage import create_storage
 from app.services.telegram import create_sender
 
@@ -64,7 +67,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     app.state.recognizer = None
                 if app.state.recognizer is None:
                     logger.warning("RECOGNIZER_UNAVAILABLE")
-            yield
+            scheduler = None
+            if settings.ENABLE_INTERNAL_SCHEDULER:
+                # Локально тик раз в минуту в фоне; в проде его вызывает cron-job.org (ТЗ 8.7.3).
+                scheduler = asyncio.create_task(
+                    run_periodically(engine, app.state.sessionmaker, lambda: app.state.telegram)
+                )
+            try:
+                yield
+            finally:
+                if scheduler is not None:
+                    scheduler.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await scheduler
         finally:
             await engine.dispose()
 
@@ -115,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(signals.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(reminders.router, prefix=API_PREFIX)
+    app.include_router(internal.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
     return app

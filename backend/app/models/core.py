@@ -126,6 +126,7 @@ class CareRecipient(Base):
     test_requested_at: Mapped[datetime | None] = tstz()
     last_daily_job_on: Mapped[date | None] = mapped_column(Date)
     last_weekly_summary_on: Mapped[date | None] = mapped_column(Date)
+    iqcode_reminded_on: Mapped[date | None] = mapped_column(Date)  # не чаще раза в 7 дней (8.7.3)
     consent_at: Mapped[datetime] = tstz(nullable=False)
     consent_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     device_consent_at: Mapped[datetime | None] = tstz()

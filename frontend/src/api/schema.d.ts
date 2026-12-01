@@ -803,6 +803,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/tick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Tick
+         * @description Тик планировщика (ТЗ 8.7.3). Без настроенного `CRON_SECRET` эндпоинт закрыт.
+         */
+        post: operations["run_tick_api_internal_tick_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2545,6 +2565,38 @@ export interface components {
              * Format: date-time
              */
             test_requested_at: string;
+        };
+        /**
+         * TickOut
+         * @description Краткая статистика тика (ТЗ 10, `/internal/tick`).
+         */
+        TickOut: {
+            /** Locked */
+            locked: boolean;
+            /** Events Created */
+            events_created: number;
+            /** Notified */
+            notified: number;
+            /** Renotified */
+            renotified: number;
+            /** Missed */
+            missed: number;
+            /** Skipped */
+            skipped: number;
+            /** Checkin Alerts */
+            checkin_alerts: number;
+            /** Daily Jobs */
+            daily_jobs: number;
+            /** Rule Alerts */
+            rule_alerts: number;
+            /** Iqcode Reminders */
+            iqcode_reminders: number;
+            /** Cleaned */
+            cleaned: number;
+            /** Telegram Sent */
+            telegram_sent: number;
+            /** Duration Ms */
+            duration_ms: number;
         };
         /** TrailAttempt */
         TrailAttempt: {
@@ -4459,6 +4511,46 @@ export interface operations {
             };
             /** @description Файл или тело запроса слишком большие */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    run_tick_api_internal_tick_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Cron-Secret"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickOut"];
+                };
+            };
+            /** @description Нет или неверный X-Cron-Secret */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
