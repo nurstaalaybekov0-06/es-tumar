@@ -1,12 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
 
 import { OverviewView } from "./OverviewView";
+import { OverviewPage } from "./OverviewPage";
+import { RecipientLayout } from "./RecipientLayout";
 
 vi.mock("./IndexChart", () => ({ default: () => <div data-testid="index-chart" /> }));
 
@@ -60,6 +63,7 @@ function show(data: Overview) {
 beforeEach(async () => {
   await i18n.changeLanguage("ru");
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
   it("карточка «Сигналы» — первая и ведёт в «Что делать дальше»", async () => {
@@ -78,7 +82,7 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
     expect(screen.getByTestId("index-value")).toHaveTextContent("82");
     expect(screen.getByTestId("index-value")).toHaveClass("bg-level-notable-bg");
     expect(screen.getByText("на 15 ниже, чем 4 недели назад")).toBeInTheDocument();
-    expect(document.querySelector(".bg-danger")).toBeNull();
+    expect(document.querySelector(".bg-danger, .bg-danger-hover")).toBeNull();
     expect(screen.getByText("заметно ниже")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Ежемесячная проверка/ })).toHaveAttribute("href", "/family/r1/tests/clock/c1");
   });
@@ -87,6 +91,7 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
     show(overview({}, { baseline_ready: false, value: null, label: null, sessions_to_baseline: 4, points: [] }));
     expect(screen.getByText("Собираем личную норму: осталось 4 занятий")).toBeInTheDocument();
     expect(screen.queryByTestId("index-value")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Ежемесячная проверка/ })).toHaveAttribute("href", "/family/r1/tests/clock/c1");
   });
 
   it("«Под присмотром» — индекс не рассчитывается, наблюдения выше", () => {
@@ -102,8 +107,40 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
   it("«Срочно сегодня» — единственный красный блок", () => {
     const data = overview();
     data.signals = { ...data.signals, level: "urgent", title: "Срочно сегодня" };
+    data.unread_alerts = [{
+      id: "a1", kind: "decline", severity: "warning", created_at: "2026-11-29T09:00:00Z",
+      acknowledged_at: null, acknowledged_by: null, payload: {}, text: null,
+    }];
     show(data);
     const signals = screen.getByRole("region", { name: "Сигналы" });
-    expect(signals.querySelector(".bg-danger")).not.toBeNull();
+    expect(screen.getAllByRole("region")[0]).toBe(signals);
+    expect(signals.querySelector(".bg-danger-hover")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Новые тревоги" }).querySelector(".bg-danger, .bg-danger-hover")).toBeNull();
+  });
+
+  it("обзор загружает имя из общего ответа, а просьбу можно повторить после сбоя", async () => {
+    let shouldFail = true;
+    const fetcher = vi.fn(async (request: Request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/recipients/r1/overview") return Response.json(overview());
+      if (pathname === "/api/recipients/r1/request-test") {
+        return shouldFail ? Response.json({}, { status: 503 }) : Response.json({ test_requested_at: "2026-11-30T15:00:00Z" });
+      }
+      throw new Error(`Unexpected request: ${pathname}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const router = createMemoryRouter([{ path: "/family/:rid", element: <RecipientLayout />, children: [{ index: true, element: <OverviewPage /> }] }], { initialEntries: ["/family/r1"] });
+    render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+    expect(await screen.findByText("Апа")).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const user = userEvent.setup();
+    const request = screen.getByRole("button", { name: "Попросить пройти тест" });
+    await user.click(request);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось отправить просьбу");
+    shouldFail = false;
+    await user.click(request);
+    expect(await screen.findByText("Попросили пройти тест")).toHaveAttribute("role", "status");
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });

@@ -1,9 +1,11 @@
+import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, Outlet, useParams } from "react-router";
+import { NavLink, Outlet, useLocation, useMatch, useParams } from "react-router";
 
 import { cn } from "@/ui/cn";
 
 import { useRecipient } from "./useRecipient";
+import { useOverview } from "./useRecipientData";
 
 const TABS = [
   { to: "", key: "overview", end: true },
@@ -16,16 +18,32 @@ const TABS = [
 
 /** Страницы близкого: имя и разделы (обзор, тесты, игры, наблюдения, тревоги, настройки). */
 export function RecipientLayout() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { rid = "" } = useParams();
-  const recipient = useRecipient(rid);
+  const { pathname } = useLocation();
+  const nav = useRef<HTMLElement>(null);
+  const isOverview = Boolean(useMatch("/family/:rid"));
+  const profile = useRecipient(rid, !isOverview);
+  const overview = useOverview(rid, i18n.language, isOverview);
+  const recipient = isOverview ? overview.data?.recipient : profile.data;
+  useLayoutEffect(() => {
+    const strip = nav.current;
+    const active = strip?.querySelector('[aria-current="page"]');
+    if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+    const viewport = strip.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    if (tab.left < viewport.left) strip.scrollLeft += tab.left - viewport.left;
+    if (tab.right > viewport.right) strip.scrollLeft += tab.right - viewport.right;
+  }, [pathname, i18n.language]);
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <p className="font-display text-2xl font-semibold sm:text-3xl">{recipient.data?.display_name ?? " "}</p>
-        {recipient.data && <p className="text-ink-muted">{recipient.data.full_name}</p>}
-      </div>
-      <nav aria-label={t("family.tabs.label")} className="-mx-4 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0">
+    <div className="flex min-w-0 flex-col gap-6">
+      {recipient && (
+        <div className="wrap-anywhere">
+          <p className="font-display text-2xl font-semibold sm:text-3xl">{recipient.display_name}</p>
+          <p className="text-ink-muted">{recipient.full_name}</p>
+        </div>
+      )}
+      <nav ref={nav} aria-label={t("family.tabs.label")} className="-mx-4 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0">
         <ul className="flex min-w-max gap-1">
           {TABS.map(({ to, key, end }) => (
             <li key={key}>
@@ -45,7 +63,7 @@ export function RecipientLayout() {
           ))}
         </ul>
       </nav>
-      <Outlet />
+      <Outlet context={{ overview }} />
     </div>
   );
 }

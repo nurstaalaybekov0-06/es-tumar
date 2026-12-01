@@ -8,8 +8,8 @@ export function ContextMarks({ context }: { context: Schemas["SessionContextOut"
   if (!context) return null;
   const marks = [
     context.assisted ? t("family.tests.context.assisted") : null,
-    context.excluded_from_index && context.excluded_reason ? t(`family.tests.context.${context.excluded_reason}`) : null,
+    context.excluded_from_index ? t(`family.tests.context.${context.excluded_reason ?? "excluded"}`) : null,
   ].filter(Boolean);
   if (!marks.length) return null;
-  return <p className="text-sm text-ink-muted">{marks.join(" · ")}</p>;
+  return <span className="block text-sm text-ink-muted">{marks.join(" · ")}</span>;
 }

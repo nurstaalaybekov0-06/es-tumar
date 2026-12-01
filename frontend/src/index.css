@@ -21,7 +21,7 @@
   --color-primary-hover: #154a19;
   --color-primary-soft: #e4efe4;
   --color-on-primary: #ffffff;
-  --color-lake: #1d4f86;
+  --color-lake: #1d4e86;
   --color-lake-soft: #e3ecf6;
   --color-apricot: #f0b24a;
   --color-apricot-soft: #fdf1da;
@@ -31,11 +31,11 @@
   --color-on-danger: #ffffff;
   /* Уровни когнитивных показателей — без красного (ТЗ 6): зелёный / жёлтый / оранжевый */
   --color-level-ok-bg: #e4efe4;
-  --color-level-ok-fg: #1b5e20;
+  --color-level-ok-fg: #1b5720;
   --color-level-mild-bg: #fbe8a6;
   --color-level-mild-fg: #5c4700;
   --color-level-notable-bg: #fbd3b0;
-  --color-level-notable-fg: #7a3300;
+  --color-level-notable-fg: #713000;
 
   /* Шкала текста (основа 18 px, не меньше 16 px) */
   --text-sm: 1rem;

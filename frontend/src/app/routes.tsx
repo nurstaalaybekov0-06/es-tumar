@@ -63,6 +63,7 @@ export const routes: RouteObject[] = [
                 lazy: () => import("@/family/recipient/RecipientLayout").then((m) => ({ Component: m.RecipientLayout })),
                 children: [
                   { index: true, lazy: () => import("@/family/recipient/OverviewPage").then((m) => ({ Component: m.OverviewPage })) },
+                  { path: "overview", loader: ({ params }) => replace(`/family/${params.rid}`) },
                   { path: "tests", lazy: () => import("@/family/recipient/TestsPage").then((m) => ({ Component: m.TestsPage })) },
                   {
                     path: "tests/clock/:id",
