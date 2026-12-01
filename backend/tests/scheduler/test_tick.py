@@ -185,6 +185,18 @@ async def test_locked_event_is_left_for_the_next_tick(env: Env) -> None:
     assert await env.alerts("missed_reminder") == 1
 
 
+async def test_tick_skips_recipient_locked_for_deletion(env: Env) -> None:
+    rid = await env.recipient()
+    await env.reminder(rid, days_of_week=[2, 4])
+    now = local(2, "08:00")  # вторник просрочен, событие на четверг ещё не создано
+    async with env.app.state.engine.begin() as conn:
+        await conn.execute(text("select id from care_recipients where id = :r for update"), {"r": rid})
+        stats = await env.tick(now)
+        assert (stats.events_created, stats.missed) == (0, 0)
+    retried = await env.tick(now)
+    assert (retried.events_created, retried.missed) == (1, 1)
+
+
 async def test_changed_reminder_keeps_tick_consistent(env: Env) -> None:
     rid = await env.recipient()
     r = await env.reminder(rid, times=["08:00", "21:00"])

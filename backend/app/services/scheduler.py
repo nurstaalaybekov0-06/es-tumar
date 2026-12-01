@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql import Select, Subquery
 
 from app.models import (
     Alert,
@@ -116,14 +117,25 @@ def iqcode_reminder_due(today: date, last_filled: date, reminded_on: date | None
 # --- шаги ------------------------------------------------------------------------------------------
 
 
+def _lock_reminder_recipients(recipient_ids: Select[tuple[uuid.UUID]]) -> Subquery:
+    """Блокируем подопечного до напоминания или события, как в API (защита от каскадного удаления)."""
+    return (
+        select(CareRecipient.id, CareRecipient.timezone)
+        .where(CareRecipient.id.in_(recipient_ids))
+        .with_for_update(read=True, key_share=True, skip_locked=True)
+        .subquery()
+    )
+
+
 async def create_events(session: AsyncSession, now: datetime, stats: TickStats) -> None:
     """Шаг 1: события на сегодня и завтра в поясе подопечного, без уже прошедшего времени."""
+    active = select(Reminder).where(Reminder.active.is_(True))
+    recipients = _lock_reminder_recipients(active.with_only_columns(Reminder.recipient_id))
     rows = await session.execute(
-        select(
-            Reminder.id, Reminder.recipient_id, Reminder.times, Reminder.days_of_week, CareRecipient.timezone
+        active.with_only_columns(
+            Reminder.id, Reminder.recipient_id, Reminder.times, Reminder.days_of_week, recipients.c.timezone
         )
-        .join(CareRecipient, CareRecipient.id == Reminder.recipient_id)
-        .where(Reminder.active.is_(True))
+        .join(recipients, recipients.c.id == Reminder.recipient_id)
         # Не создавать события по старому расписанию одновременно с PATCH/DELETE напоминания.
         .with_for_update(of=Reminder, key_share=True, skip_locked=True)
     )
@@ -185,16 +197,20 @@ async def escalate(session: AsyncSession, now: datetime, stats: TickStats) -> No
     overdue = (
         ReminderEvent.scheduled_for + func.make_interval(0, 0, 0, 0, 0, Reminder.escalate_after_min) <= now
     )
-    rows = await session.execute(
-        select(ReminderEvent, Reminder.title, CareRecipient.timezone)
+    overdue_events = (
+        select(ReminderEvent)
         .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
-        .join(CareRecipient, CareRecipient.id == ReminderEvent.recipient_id)
         .where(
             ReminderEvent.status.in_(("pending", "notified")),
             ReminderEvent.escalated_at.is_(None),
             Reminder.requires_confirmation.is_(True),
             overdue,
         )
+    )
+    recipients = _lock_reminder_recipients(overdue_events.with_only_columns(ReminderEvent.recipient_id))
+    rows = await session.execute(
+        overdue_events.add_columns(Reminder.title, recipients.c.timezone)
+        .join(recipients, recipients.c.id == ReminderEvent.recipient_id)
         .with_for_update(of=ReminderEvent, skip_locked=True)
     )
     messages: list[Outgoing] = []
