@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CareRecipient, ElderSession, GameResult
+from app.models import CareRecipient, ClockTest, ElderSession, GameResult
 from app.services.index.store import recompute_day
 
 CHECK_INTERVAL_DAYS = 28  # ТЗ 8.5
@@ -47,6 +47,29 @@ async def practiced_today(session: AsyncSession, recipient: CareRecipient, now: 
             )
         )
     )
+
+
+SCREENING_GAMES = ("orientation", "recall")
+SCREENING_REQUIRED_STEPS = ("wellbeing", "memorize", *SCREENING_GAMES)
+
+
+async def screening_complete(session: AsyncSession, row: ElderSession, steps: dict[str, str]) -> bool:
+    """Закрываем проверку после обязательных шагов с сохранёнными результатами (ТЗ 8.5)."""
+    if any(steps.get(step) != "done" for step in SCREENING_REQUIRED_STEPS):
+        return False
+    # QUESTION-14: отсутствие модели часов допустимо.
+    if steps.get("clock") not in ("done", "skipped"):
+        return False
+    games = await session.scalars(
+        select(GameResult.game)
+        .where(GameResult.session_id == row.id, GameResult.game.in_(SCREENING_GAMES))
+        .distinct()
+    )
+    if set(games) != set(SCREENING_GAMES):
+        return False
+    if steps["clock"] == "done":
+        return bool(await session.scalar(select(exists().where(ClockTest.session_id == row.id))))
+    return True
 
 
 async def screenings_done(session: AsyncSession, recipient: CareRecipient) -> int:

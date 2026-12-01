@@ -48,8 +48,7 @@ export function acceptedSeasons({ year, month, day }: Pick<LocalParts, "year" | 
   const startYear = season === "winter" && month <= 2 ? year - 1 : year;
   const start = dayNumber(startYear, startMonth, 1);
   const nextSeason = SEASONS[(index + 1) % 4]!;
-  const nextStartMonth = SEASON_START_MONTH[nextSeason];
-  const nextStart = dayNumber(nextSeason === "winter" ? year : season === "winter" && month === 12 ? year + 1 : startYear + (startMonth === 12 ? 1 : 0), nextStartMonth, 1);
+  const nextStart = dayNumber(startYear, startMonth + 3, 1);
   const today = dayNumber(year, month, day);
   const out = new Set<Season>([season]);
   if (today - start < SEASON_MARGIN_DAYS) out.add(SEASONS[(index + 3) % 4]!);
@@ -98,15 +97,16 @@ export interface OrientationAnswers {
   part_of_day: PartOfDay;
 }
 
-/** Балл 0–5 и вопросы с ошибкой; правильность — на момент ответа (местное время подопечного). */
+export function isOrientationAnswer(key: OrientationKey, value: OrientationAnswers[OrientationKey], at: LocalParts): boolean {
+  switch (key) {
+    case "season": return acceptedSeasons(at).some((season) => season === value);
+    case "part_of_day": return acceptedParts(at.hour, at.minute).some((part) => part === value);
+    default: return value === at[key];
+  }
+}
+
+/** Балл 0–5 и вопросы с ошибкой. */
 export function scoreOrientation(answers: OrientationAnswers, at: LocalParts): { score: number; wrong: OrientationKey[] } {
-  const ok: Record<OrientationKey, boolean> = {
-    weekday: answers.weekday === at.weekday,
-    month: answers.month === at.month,
-    year: answers.year === at.year,
-    season: acceptedSeasons(at).includes(answers.season),
-    part_of_day: acceptedParts(at.hour, at.minute).includes(answers.part_of_day),
-  };
-  const wrong = ORIENTATION_ORDER.filter((k) => !ok[k]);
-  return { score: 5 - wrong.length, wrong };
+  const wrong = ORIENTATION_ORDER.filter((key) => !isOrientationAnswer(key, answers[key], at));
+  return { score: ORIENTATION_ORDER.length - wrong.length, wrong };
 }

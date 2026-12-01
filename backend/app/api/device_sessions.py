@@ -27,7 +27,14 @@ from app.schemas.sessions import (
 from app.services.clock.recognizer import DigitRecognizer
 from app.services.clock.scorer import score_clock
 from app.services.clock.thumbnail import clock_thumbnail
-from app.services.sessions import decide_session, local_day, refresh_index, session_block_code
+from app.services.sessions import (
+    SCREENING_GAMES,
+    decide_session,
+    local_day,
+    refresh_index,
+    screening_complete,
+    session_block_code,
+)
 from app.services.signal_store import refresh_signals
 from app.services.telegram import deliver
 
@@ -120,7 +127,12 @@ async def start_session(body: SessionStart, device: CurrentDevice, session: Sess
     )
 
 
-@router.post("/sessions/{session_id}/finish", status_code=204, max_body_size=MAX_JSON_BODY)
+@router.post(
+    "/sessions/{session_id}/finish",
+    status_code=204,
+    max_body_size=MAX_JSON_BODY,
+    responses={409: {"model": ErrorResponse, "description": "Обязательные шаги проверки не сохранены"}},
+)
 async def finish_session(
     session_id: uuid.UUID, body: SessionFinish, device: CurrentDevice, session: Session
 ) -> None:
@@ -128,7 +140,10 @@ async def finish_session(
     row = await _own_session(session, recipient, session_id)
     if row.finished_at is not None:
         return
-    row.steps = {**row.steps, **body.steps}
+    steps = {**row.steps, **body.steps}
+    if row.kind == "screening" and not await screening_complete(session, row, steps):
+        raise AppError(409, "SCREENING_INCOMPLETE", "Required screening steps have not been saved")
+    row.steps = steps
     row.finished_at = datetime.now(UTC)
     if row.kind == "screening":
         recipient.test_requested_at = None
@@ -141,12 +156,30 @@ async def save_game(
 ) -> GameResultOut:
     """Результат игры; в индекс идёт только первая попытка игры за местный день (ТЗ 8.4)."""
     recipient = await _lock_recipient(session, device)
-    await _check_result_session(
-        session, recipient, body.session_id, screening=body.game in ("recall", "orientation")
-    )
+    await _check_result_session(session, recipient, body.session_id, screening=body.game in SCREENING_GAMES)
     now = datetime.now(UTC)
     _check_device_times(recipient, now, body.started_at, body.finished_at, body.client_ts)
     day = local_day(body.started_at, recipient.timezone)
+    metrics = body.metrics.model_dump()
+    if body.client_ts is not None:
+        metrics["client_ts"] = body.client_ts.isoformat()
+        # Повтор отправки того же результата после потерянного ответа. Другая попытка сохраняется отдельно.
+        if body.session_id is not None and body.game in SCREENING_GAMES:
+            saved = await session.scalar(
+                select(GameResult).where(
+                    GameResult.session_id == body.session_id,
+                    GameResult.game == body.game,
+                    GameResult.started_at == body.started_at,
+                    GameResult.finished_at == body.finished_at,
+                    GameResult.metrics == metrics,
+                )
+            )
+            if saved is not None:
+                return GameResultOut(
+                    id=saved.id,
+                    counts_for_index=saved.counts_for_index,
+                    local_day=saved.local_day.isoformat(),
+                )
     first = await session.scalar(
         select(GameResult).where(
             GameResult.recipient_id == recipient.id,
@@ -160,9 +193,6 @@ async def save_game(
     if first is not None and counts:
         first.counts_for_index = False
         await session.flush()
-    metrics = body.metrics.model_dump()
-    if body.client_ts is not None:
-        metrics["client_ts"] = body.client_ts.isoformat()
     row = GameResult(
         recipient_id=recipient.id,
         session_id=body.session_id,
@@ -203,13 +233,20 @@ async def save_clock_test(
     result = await run_in_threadpool(
         score_clock, body, recognizer, recipient.locale, recipient.education_years, recipient.reads_writes
     )
+    raw = body.model_dump(exclude={"session_id"}, by_alias=True, mode="json")
+    if body.session_id is not None:
+        saved = await session.scalar(
+            select(ClockTest.id).where(ClockTest.session_id == body.session_id, ClockTest.raw == raw).limit(1)
+        )
+        if saved is not None:
+            return result
     thumbnail = await run_in_threadpool(clock_thumbnail, body)
     now = datetime.now(UTC)
     session.add(
         ClockTest(
             recipient_id=recipient.id,
             session_id=body.session_id,
-            raw=body.model_dump(exclude={"session_id"}, by_alias=True, mode="json"),
+            raw=raw,
             thumbnail=thumbnail,
             created_at=now,
             total=result.total,

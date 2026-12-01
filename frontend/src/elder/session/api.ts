@@ -1,6 +1,6 @@
 /**
  * Сессии и результаты с телефона пожилого (ТЗ 8.5, 10.6). Токен устройства подставляет `deviceAuthMiddleware`.
- * TODO(4.4): результаты без сети — через outbox (ТЗ 5.4); пока ошибка отправки помечает шаг пропущенным.
+ * TODO(4.4): сохранять неподтверждённые отправки в outbox (ТЗ 5.4).
  */
 import { api, type Schemas } from "@/api/client";
 import type { ClockInput } from "@/features/clock/types";
@@ -31,7 +31,7 @@ export async function saveGame(game: ResultGame, sessionId: string, result: Game
     session_id: sessionId,
     started_at: result.startedAt.toISOString(),
     finished_at: result.finishedAt.toISOString(),
-    client_ts: new Date().toISOString(),
+    client_ts: result.finishedAt.toISOString(),
     metrics: result.metrics,
   } as GameBody;
   const { error } = await api.POST("/api/device/games", { body });
@@ -39,7 +39,10 @@ export async function saveGame(game: ResultGame, sessionId: string, result: Game
 }
 
 /** Тест часов (8.1) в проверке. Оценка пожилому не показывается (ТЗ 5.3); без модели цифр сервер отвечает 503. */
-export async function saveClock(sessionId: string, input: ClockInput): Promise<void> {
-  const { error } = await api.POST("/api/device/clock-tests", { body: { ...input, session_id: sessionId } });
+export async function saveClock(sessionId: string, input: ClockInput): Promise<void | "skipped"> {
+  const { error, response } = await api.POST("/api/device/clock-tests", { body: { ...input, session_id: sessionId } });
+  if (response.status === 503 && error && "code" in error && error.code === "RECOGNIZER_UNAVAILABLE") {
+    return "skipped"; // QUESTION-14
+  }
   if (error) throw new Error("clock-save");
 }

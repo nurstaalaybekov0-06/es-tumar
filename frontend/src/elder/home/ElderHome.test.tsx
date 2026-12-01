@@ -146,13 +146,13 @@ describe("главный экран пожилого по режимам (ТЗ 5
   });
 });
 
-function openHome(over: Partial<Schemas["DeviceMe"]> = {}) {
+function openHome(over: Partial<Schemas["DeviceMe"]> | (() => Partial<Schemas["DeviceMe"]>) = {}) {
   localStorage.setItem(DEVICE_TOKEN_KEY, "test-device-token");
   const heartbeat = vi.fn<(request: Request) => Promise<Response>>().mockRejectedValue(new TypeError("offline"));
   vi.stubGlobal("fetch", async (request: Request) => {
     const path = new URL(request.url).pathname;
     if (path === "/api/device/heartbeat") return heartbeat(request);
-    if (path === "/api/device/me") return Response.json({ ...ME, ...over });
+    if (path === "/api/device/me") return Response.json({ ...ME, ...(typeof over === "function" ? over() : over) });
     throw new Error(`Unexpected request: ${request.url}`);
   });
   const router = createMemoryRouter([{
@@ -172,6 +172,18 @@ function openHome(over: Partial<Schemas["DeviceMe"]> = {}) {
   );
   return { heartbeat, router, unmount: view.unmount };
 }
+
+it("метка «сегодня» возвращается на открытом экране при смене местного дня", async () => {
+  vi.setSystemTime(new Date("2026-11-30T17:59:45Z")); // до полуночи в Бишкеке
+  let practiced = true;
+  openHome(() => ({ practiced_today: practiced }));
+  expect(await screen.findByRole("link", { name: "Занятия" })).toBeInTheDocument();
+  practiced = false;
+  vi.setSystemTime(new Date("2026-11-30T18:00:00Z"));
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  fireEvent(document, new Event("visibilitychange"));
+  expect((await screen.findByText("сегодня")).closest("a")).toHaveAttribute("href", "/app/practice");
+});
 
 it("heartbeat отправляется один раз на открытие в StrictMode, при ошибке сети экран остаётся доступен", async () => {
   const { heartbeat, router } = openHome();
