@@ -51,7 +51,7 @@ export function WizardPage() {
 
   useLayoutEffect(() => {
     heading.current?.focus();
-  }, [step]);
+  }, [step, fillIq]);
 
   useLayoutEffect(() => {
     if (Object.keys(errors).length || supportError) {

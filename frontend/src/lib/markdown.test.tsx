@@ -19,4 +19,26 @@ describe("Markdown для текстов content/*", () => {
     expect(container.querySelector("b")).toBeNull();
     expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
   });
+
+  it.each([
+    "[ссылка](javascript:void(0))",
+    "[ссылка](JaVaScRiPt:void(0))",
+    "[ссылка](java&#x73;cript:void(0))",
+    "[ссылка](data:text/html,текст)",
+    '<a href="javascript:void(0)">ссылка</a>',
+    "![картинка](https://example.invalid/image)",
+    "<script>void(0)</script>",
+    '<iframe srcdoc="<p>текст</p>"></iframe>',
+  ])("оставляет %s текстом во всех поддерживаемых блоках", (source) => {
+    const { container } = render(<Markdown source={`## ${source}\n\n- item **${source}**\n\n${source}`} />);
+    expect(screen.getByRole("heading")).toHaveTextContent(source);
+    expect(screen.getByRole("listitem")).toHaveTextContent(source);
+    expect(container.querySelector("p")).toHaveTextContent(source);
+    expect(container.querySelector("a, img, script, iframe")).toBeNull();
+  });
+
+  it("разделяет соседние маркированный и нумерованный списки", () => {
+    render(<Markdown source={"- раз\n1. один\n2. два"} />);
+    expect(screen.getAllByRole("list").map((list) => list.tagName)).toEqual(["UL", "OL"]);
+  });
 });
