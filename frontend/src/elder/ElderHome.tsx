@@ -90,7 +90,8 @@ export function HomeScreen({ me }: { me: Me }) {
         <p className="text-elder-lg font-semibold wrap-anywhere">{t("elder.greeting", { name: me.display_name })}</p>
       )}
 
-      {level === "independent" && me.test_due && (
+      {/* TODO(QUESTION-13): в «С поддержкой» баннер тоже — проверка идёт вместе с родственником (ТЗ 8.5, 8.16.1). */}
+      {!simple && me.test_due && (
         <BigLink to="/app/check" className="flex-col gap-1">
           <span>{t("elder.checkDueTitle")}</span>
           <span className="text-elder font-normal">{t("elder.checkDueLead")}</span>
@@ -105,7 +106,9 @@ export function HomeScreen({ me }: { me: Me }) {
         <nav aria-label={t("common.appName")} className="grid grid-cols-2 gap-4">
           {tileOrder[level].map((key) => {
             const { to, Icon } = tiles[key];
-            return <Tile key={key} to={to} icon={<Icon />} label={t(`elder.tile.${key}`)} />;
+            // Метка «сегодня», если сегодня ещё не занимались (ТЗ 5.2).
+            const badge = key === "practice" && !me.practiced_today ? t("elder.tile.today") : undefined;
+            return <Tile key={key} to={to} icon={<Icon />} label={t(`elder.tile.${key}`)} badge={badge} />;
           })}
         </nav>
       )}

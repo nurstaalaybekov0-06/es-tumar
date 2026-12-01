@@ -12,8 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import CareRecipient, ElderSession, GameResult
 from app.services.index import registry as reg
 from app.services.index.store import GAME_METRICS
-
-DAILY_GAMES = ("sequence", "pairs", "trail")
+from app.services.sessions import DAILY_GAMES
 
 
 def _remaining(days: set[date], today: date) -> int | None:

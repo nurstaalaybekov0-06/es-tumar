@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CareRecipient, ElderSession
+from app.models import CareRecipient, ElderSession, GameResult
 from app.services.index.store import recompute_day
 
 CHECK_INTERVAL_DAYS = 28  # ТЗ 8.5
+DAILY_GAMES = ("sequence", "pairs", "trail")  # ТЗ 8.4, ежедневное занятие
 
 
 async def next_check_in_days(session: AsyncSession, recipient: CareRecipient, now: datetime) -> int | None:
@@ -31,6 +32,33 @@ async def next_check_in_days(session: AsyncSession, recipient: CareRecipient, no
         )
     )
     return max(0, CHECK_INTERVAL_DAYS - (now - last).days) if last is not None else 0
+
+
+async def practiced_today(session: AsyncSession, recipient: CareRecipient, now: datetime) -> bool:
+    """Была ли сегодня (по местному дню подопечного) хоть одна ежедневная игра — метка «сегодня» (ТЗ 5.2)."""
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    GameResult.recipient_id == recipient.id,
+                    GameResult.game.in_(DAILY_GAMES),
+                    GameResult.local_day == local_day(now, recipient.timezone),
+                )
+            )
+        )
+    )
+
+
+async def screenings_done(session: AsyncSession, recipient: CareRecipient) -> int:
+    """Число завершённых ежемесячных проверок — по нему чередуются наборы «Запомни картинки» (ТЗ 8.2)."""
+    count = await session.scalar(
+        select(func.count()).where(
+            ElderSession.recipient_id == recipient.id,
+            ElderSession.kind == "screening",
+            ElderSession.finished_at.is_not(None),
+        )
+    )
+    return int(count or 0)
 
 
 @dataclass(frozen=True)

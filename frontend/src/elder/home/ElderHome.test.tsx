@@ -31,6 +31,8 @@ const ME: Schemas["DeviceMe"] = {
   fall_detection_enabled: false,
   consent_given: true,
   test_due: false,
+  practiced_today: true,
+  screenings_done: 0,
 };
 
 function show(over: Partial<Schemas["DeviceMe"]>) {
@@ -81,14 +83,22 @@ describe("главный экран пожилого по режимам (ТЗ 5
     expect(screen.getByRole("link", { name: /Пора пройти проверку/ })).toHaveAttribute("href", "/app/check");
   });
 
-  it("«С поддержкой»: время и дата, 4 плитки и «Помощь», без баннера проверки", () => {
+  it("«С поддержкой»: время и дата, 4 плитки и «Помощь»; баннер проверки — вместе с родственником (QUESTION-13)", () => {
     show({ support_level: "supported", test_due: true });
     expect(screen.getByText("понедельник, 30 ноября")).toBeInTheDocument();
     expect(tiles().map((a) => a.textContent)).toEqual(["Позвонить", "Кто это?", "Мой дом", "Занятия"]);
     expect(screen.queryByText("Здравствуйте, Апа!")).not.toBeInTheDocument();
     expect(screen.queryByText("Сейчас утро")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Пора пройти проверку/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Пора пройти проверку/ })).toHaveAttribute("href", "/app/check");
     expect(screen.getByRole("link", { name: "Помощь" })).toBeInTheDocument();
+  });
+
+  it("метка «сегодня» у «Занятий», пока сегодня не занимались (ТЗ 5.2)", () => {
+    show({ support_level: "independent", practiced_today: false });
+    expect(screen.getByRole("link", { name: /Занятия/ })).toHaveTextContent("Занятиясегодня");
+    cleanup();
+    show({ support_level: "supported", practiced_today: true });
+    expect(screen.getByRole("link", { name: /Занятия/ })).toHaveTextContent(/^Занятия$/);
   });
 
   it("«Под присмотром»: «Простой экран» — очень крупное время, две огромные кнопки, без плиток", () => {

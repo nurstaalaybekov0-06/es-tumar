@@ -16,7 +16,7 @@ from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
 from app.security import hash_token, new_token
-from app.services.sessions import next_check_in_days
+from app.services.sessions import next_check_in_days, practiced_today, screenings_done
 
 MORNING_START = time(5, 0)  # утренняя отметка считается с 05:00 местного (ТЗ 8.19)
 USER_AGENT_MAX = 300
@@ -153,6 +153,8 @@ async def device_me(device: CurrentDevice, session: Session, response: Response)
         fall_detection_enabled=r.fall_detection_enabled,
         consent_given=r.device_consent_at is not None,
         test_due=await next_check_in_days(session, r, now) == 0,
+        practiced_today=await practiced_today(session, r, now),
+        screenings_done=await screenings_done(session, r),
     )
 
 

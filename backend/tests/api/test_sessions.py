@@ -193,6 +193,37 @@ async def test_games_first_attempt_of_day_counts(env) -> None:
     ]
 
 
+async def test_device_me_practice_and_screening_counters(env) -> None:
+    """Метка «сегодня» у «Занятий» и номер проверки для наборов картинок (ТЗ 5.2, 8.2, 8.5)."""
+    c, url = env
+    _, h = await device_for(c)
+
+    async def me() -> dict[str, Any]:
+        return (await c.get("/api/device/me", headers=h)).json()
+
+    async def save(game: str, session_id: str) -> None:
+        resp = await c.post("/api/device/games", headers=h, json=attempt(game, session_id=session_id))
+        assert resp.status_code == 201, resp.text
+
+    assert (await me())["practiced_today"] is False and (await me())["screenings_done"] == 0
+    screening = (await start(c, h, kind="screening")).json()["session_id"]
+    for game in ("recall", "orientation"):  # результаты проверки — не «занятие»
+        await save(game, screening)
+    assert (await me())["practiced_today"] is False
+    assert (await me())["screenings_done"] == 0  # незавершённая проверка не считается
+    assert (await c.post(f"/api/device/sessions/{screening}/finish", headers=h, json={})).status_code == 204
+    after_check = await me()
+    assert after_check["screenings_done"] == 1 and after_check["test_due"] is False
+
+    daily = (await start(c, h)).json()["session_id"]
+    await save("sequence", daily)
+    assert (await me())["practiced_today"] is True
+    await sql(url, "update game_results set local_day = local_day - 1 where game = 'sequence'")  # вчера
+    assert (await me())["practiced_today"] is False
+    await save("trail", daily)
+    assert (await me())["practiced_today"] is True
+
+
 async def test_parallel_attempts_count_earliest_once(env) -> None:
     c, url = env
     _, h = await device_for(c)

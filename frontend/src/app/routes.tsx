@@ -103,6 +103,8 @@ export const routes: RouteObject[] = [
               { index: true, lazy: () => import("@/elder/ElderHome").then((m) => ({ Component: m.ElderHome })) },
               { path: "setup", lazy: () => import("@/elder/setup/SetupPage").then((m) => ({ Component: m.SetupPage })) },
               { path: "consent", lazy: () => import("@/elder/ConsentPage").then((m) => ({ Component: m.ConsentPage })) },
+              { path: "practice", lazy: () => import("@/elder/session/PracticePage").then((m) => ({ Component: m.PracticePage })) },
+              { path: "check", lazy: () => import("@/elder/session/CheckPage").then((m) => ({ Component: m.CheckPage })) },
               { path: "*", lazy: () => import("@/elder/ElderSoon").then((m) => ({ Component: m.ElderSoon })) },
             ],
           },

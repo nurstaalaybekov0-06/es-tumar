@@ -1029,6 +1029,10 @@ export interface components {
             consent_given: boolean;
             /** Test Due */
             test_due: boolean;
+            /** Practiced Today */
+            practiced_today: boolean;
+            /** Screenings Done */
+            screenings_done: number;
         };
         /** DeviceOut */
         DeviceOut: {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { localClock, localDate, partOfDay, safeTimeZone } from "./time";
+import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./time";
 
 describe("часть суток (ТЗ 8.20): границы", () => {
   it.each([
@@ -49,5 +49,13 @@ describe("время и дата в поясе подопечного", () => {
     expect(safeTimeZone("Europe/Moscow")).toBe("Europe/Moscow");
     expect(safeTimeZone("Invalid/Zone")).toBe("Asia/Bishkek");
     expect(safeTimeZone(undefined)).toBe("Asia/Bishkek");
+  });
+});
+
+describe("localIsoDate", () => {
+  it("дата по часовому поясу подопечного, а не телефона", () => {
+    const moment = new Date("2026-11-30T19:30:00Z"); // в Бишкеке уже 1 декабря, 01:30
+    expect(localIsoDate(moment, "Asia/Bishkek")).toBe("2026-12-01");
+    expect(localIsoDate(moment, "UTC")).toBe("2026-11-30");
   });
 });
