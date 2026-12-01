@@ -6,14 +6,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Reminder, ReminderEvent
+from app.models import CareRecipient, Reminder, ReminderEvent
 
 HORIZON_DAYS = 2  # события на сегодня и завтра в поясе подопечного (ТЗ 8.7.3, шаг 1)
 ADHERENCE_STATUSES = ("confirmed", "missed")
@@ -25,6 +25,7 @@ def planned_times(
     """Моменты событий на сегодня и завтра (местные дни, ISO-дни недели), без уже прошедших (ТЗ 8.7.3)."""
     tz = ZoneInfo(timezone)
     today = now.astimezone(tz).date()
+    now_utc = now.astimezone(UTC)
     moments: set[datetime] = set()
     for offset in range(horizon_days):
         day = today + timedelta(days=offset)
@@ -32,13 +33,39 @@ def planned_times(
             continue
         for hhmm in times:
             moment = datetime.combine(day, time.fromisoformat(hhmm), tzinfo=tz)
-            if moment >= now:
+            # Пропускаем отсутствующее местное время при переводе часов. При повторе
+            # берём первое вхождение (fold=0), чтобы событие было одно.
+            utc = moment.astimezone(UTC)
+            if utc >= now_utc and utc.astimezone(tz).replace(tzinfo=None) == moment.replace(tzinfo=None):
                 moments.add(moment)
     return sorted(moments)
 
 
-async def ensure_events(session: AsyncSession, reminder: Reminder, timezone: str, now: datetime) -> None:
-    """Создать недостающие события активного напоминания (`ON CONFLICT DO NOTHING`)."""
+async def lock_recipient_for_reminders(session: AsyncSession, recipient_id: uuid.UUID) -> str | None:
+    """Защита от параллельного удаления подопечного. Блокировка берётся до напоминания."""
+    return await session.scalar(
+        select(CareRecipient.timezone)
+        .where(CareRecipient.id == recipient_id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
+async def ensure_events(session: AsyncSession, reminder: Reminder, now: datetime) -> None:
+    """Создать недостающие события из расписания, актуального после захвата блокировки."""
+    locked_timezone = await lock_recipient_for_reminders(session, reminder.recipient_id)
+    if locked_timezone is None:
+        return
+    current = await session.scalar(
+        select(Reminder)
+        .where(Reminder.id == reminder.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if current is not None:
+        await _insert_events(session, current, locked_timezone, now)
+
+
+async def _insert_events(session: AsyncSession, reminder: Reminder, timezone: str, now: datetime) -> None:
     if not reminder.active:
         return
     moments = planned_times(reminder.times, reminder.days_of_week, timezone, now)
@@ -62,7 +89,7 @@ async def ensure_events(session: AsyncSession, reminder: Reminder, timezone: str
 
 
 async def regenerate_events(session: AsyncSession, reminder: Reminder, timezone: str, now: datetime) -> None:
-    """Изменились время, дни или активность: будущие `pending` удаляются и создаются заново (ТЗ 8.7.1)."""
+    """Пересоздать будущие `pending` (ТЗ 8.7.1). Вызывающий держит блокировки подопечного и напоминания."""
     await session.execute(
         delete(ReminderEvent).where(
             ReminderEvent.reminder_id == reminder.id,
@@ -70,7 +97,7 @@ async def regenerate_events(session: AsyncSession, reminder: Reminder, timezone:
             ReminderEvent.scheduled_for >= now,
         )
     )
-    await ensure_events(session, reminder, timezone, now)
+    await _insert_events(session, reminder, timezone, now)
 
 
 def _percent(part: int, total: int) -> int | None:

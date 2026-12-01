@@ -144,7 +144,11 @@ async def patch_recipient(
 @router.delete("/{rid}", status_code=204, response_class=Response)
 async def delete_recipient(rid: uuid.UUID, owner: Owner, request: Request, session: Session) -> Response:
     """Удалить подопечного и все данные: файлы Storage и строки БД каскадом (ТЗ 10.3, 12). Только владелец."""
-    await session.rollback()  # Вернуть соединение в пул после проверки владельца, пока отвечает Storage.
+    # Загрузки напоминаний держат FOR KEY SHARE до коммита. Не даём добавить
+    # файл под префиксом между удалением файлов и удалением подопечного.
+    locked = await session.scalar(select(CareRecipient.id).where(CareRecipient.id == rid).with_for_update())
+    if locked is None:
+        raise not_found()
     storage: Storage = request.app.state.storage
     try:
         await storage.delete_prefix(recipient_prefix(rid))

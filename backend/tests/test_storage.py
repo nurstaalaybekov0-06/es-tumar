@@ -204,3 +204,30 @@ async def test_storage_errors_and_unconfigured() -> None:
     with pytest.raises(storage.StorageError):
         await unconfigured.upload("recipients/r/a.jpg", b"x", "image/jpeg")
     assert await unconfigured.signed_urls(["recipients/r/a.jpg"]) == {}
+
+
+async def test_signed_urls_accept_partial_results_across_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(storage, "SIGN_BATCH", 2)
+    requested: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths = json.loads(request.content)["paths"]
+        requested.append(paths)
+        if len(requested) == 1:
+            return httpx.Response(200, json=None, content=b"null")
+        return httpx.Response(
+            200,
+            json=[
+                {"path": [], "signedURL": SIGNED},
+                {"path": "recipients/r/c.jpg", "signedURL": SIGNED.replace("a.jpg", "c.jpg")},
+                {"path": "recipients/r/d.jpg", "signedURL": 42},
+                {"path": "recipients/r/e.jpg", "signedURL": SIGNED},
+            ],
+        )
+
+    a, b, c, d = (f"recipients/r/{letter}.jpg" for letter in "abcd")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        s = storage.SupabaseStorage("https://x.supabase.co", "sb_secret_k", BUCKET, client)
+        urls = await s.signed_urls([a, b, a, c, d])
+    assert requested == [[a, b], [c, d]]
+    assert urls == {c: f"https://x.supabase.co/storage/v1{SIGNED.replace('a.jpg', 'c.jpg')}"}
