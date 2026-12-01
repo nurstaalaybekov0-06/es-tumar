@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.token_verifier = TokenVerifier.for_supabase(settings.SUPABASE_URL, settings.SUPABASE_JWT_SECRET)
     app.state.user_rate_limiter = UserRateLimiter(settings.USER_RATE_LIMIT)
     app.state.telegram = create_sender(settings)
+    app.state.reminder_media_slots = asyncio.Semaphore(1)
     app.state.storage = create_storage(
         settings.SUPABASE_URL,
         settings.SUPABASE_SECRET_KEY,

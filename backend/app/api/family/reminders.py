@@ -10,22 +10,24 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Request, Response, UploadFile
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
-from app.api.deps import CurrentUser, Member, Session, membership_for
+from app.api.deps import CurrentUser, Member, Session
 from app.errors import AppError, ErrorResponse, not_found
 from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
-from app.models import CareRecipient, Reminder, ReminderEvent
+from app.models import CareCircleMember, CareRecipient, Reminder, ReminderEvent
 from app.schemas.reminders import (
     ReminderCreate,
     ReminderEventOut,
     ReminderEventsOut,
     ReminderOut,
     ReminderPatch,
-    check_patch_drugs,
+    check_drugs,
 )
 from app.services import media
-from app.services.reminders import adherence, ensure_events, regenerate_events
+from app.services.reminders import adherence, ensure_events, lock_recipient_for_reminders, regenerate_events
 from app.services.storage import Storage, StorageError, recipient_prefix
 
 log = logging.getLogger(__name__)
@@ -59,11 +61,22 @@ async def _timezone(session: AsyncSession, recipient_id: uuid.UUID) -> str:
     return tz
 
 
-async def _own_reminder(session: AsyncSession, reminder_id: uuid.UUID, user: CurrentUser) -> Reminder:
-    reminder = await session.get(Reminder, reminder_id)
+async def _own_reminder(
+    session: AsyncSession, reminder_id: uuid.UUID, user: CurrentUser, *, lock: bool = False
+) -> Reminder:
+    query = (
+        select(Reminder)
+        .join(CareCircleMember, CareCircleMember.recipient_id == Reminder.recipient_id)
+        .where(Reminder.id == reminder_id, CareCircleMember.user_id == user.id)
+    )
+    if lock:
+        recipient_id = await session.scalar(query.with_only_columns(Reminder.recipient_id))
+        if recipient_id is None or await lock_recipient_for_reminders(session, recipient_id) is None:
+            raise not_found()
+        query = query.with_for_update(of=Reminder, key_share=True).execution_options(populate_existing=True)
+    reminder = await session.scalar(query)
     if reminder is None:
         raise not_found()
-    await membership_for(session, reminder.recipient_id, user.id)
     return reminder
 
 
@@ -110,6 +123,8 @@ async def list_reminders(member: Member, session: Session, request: Request) -> 
 async def create_reminder(
     body: ReminderCreate, member: Member, session: Session, request: Request
 ) -> ReminderOut:
+    if await lock_recipient_for_reminders(session, member.recipient_id) is None:
+        raise not_found()
     now = _now()
     reminder = Reminder(
         recipient_id=member.recipient_id,
@@ -121,7 +136,7 @@ async def create_reminder(
     session.add(reminder)
     await session.flush()
     # Прошедшее сегодня время не создаётся — иначе оно сразу ушло бы семье как «пропущенное» (ТЗ 8.7.3).
-    await ensure_events(session, reminder, await _timezone(session, member.recipient_id), now)
+    await ensure_events(session, reminder, now)
     await session.commit()
     return (await _out(_storage(request), [reminder]))[0]
 
@@ -130,10 +145,10 @@ async def create_reminder(
 async def patch_reminder(
     reminder_id: uuid.UUID, body: ReminderPatch, user: CurrentUser, session: Session, request: Request
 ) -> ReminderOut:
-    reminder = await _own_reminder(session, reminder_id, user)
+    reminder = await _own_reminder(session, reminder_id, user, lock=True)
     changes = body.model_dump(mode="json", exclude_unset=True)
     try:
-        check_patch_drugs(changes.get("kind", reminder.kind), changes.get("drugs", reminder.drugs))
+        check_drugs(changes.get("kind", reminder.kind), changes.get("drugs", reminder.drugs))
     except ValueError as exc:
         raise AppError(422, "DRUGS_ONLY_FOR_MEDICATION", str(exc)) from exc
     schedule_changed = any(
@@ -149,15 +164,23 @@ async def patch_reminder(
     return (await _out(_storage(request), [reminder]))[0]
 
 
-@router.delete("/reminders/{reminder_id}", status_code=204, response_class=Response)
+@router.delete(
+    "/reminders/{reminder_id}",
+    status_code=204,
+    response_class=Response,
+    responses={503: {"model": ErrorResponse, "description": "Хранилище файлов недоступно"}},
+)
 async def delete_reminder(
     reminder_id: uuid.UUID, user: CurrentUser, session: Session, request: Request
 ) -> Response:
-    reminder = await _own_reminder(session, reminder_id, user)
+    reminder = await _own_reminder(session, reminder_id, user, lock=True)
     files = [p for p in (reminder.photo_path, reminder.voice_note_path) if p]
+    try:
+        await _storage(request).delete(files)
+    except StorageError as exc:
+        raise AppError(503, "STORAGE_UNAVAILABLE", "File storage is not available") from exc
     await session.delete(reminder)  # события удаляются каскадом
     await session.commit()
-    await _forget(_storage(request), files)
     return Response(status_code=204)
 
 
@@ -179,23 +202,39 @@ async def _read(file: UploadFile, limit: int) -> bytes:
 async def _replace_file(
     session: AsyncSession,
     request: Request,
-    reminder: Reminder,
-    field: str,
+    reminder_id: uuid.UUID,
+    user: CurrentUser,
+    field: InstrumentedAttribute[str | None],
     folder: str,
     data: bytes,
     ext: str,
     mime: str,
 ) -> ReminderOut:
+    reminder = await _own_reminder(session, reminder_id, user, lock=True)
     storage = _storage(request)
     path = f"{recipient_prefix(reminder.recipient_id)}{folder}/{uuid.uuid4()}.{ext}"
+    old = getattr(reminder, field.key)
+    setattr(reminder, field.key, path)
+    reminder.updated_at = _now()
+    await session.flush()
     try:
         await storage.upload(path, data, mime)
     except StorageError as exc:
+        await _forget(storage, [path])  # Таймаут мог произойти после записи объекта.
         raise AppError(503, "STORAGE_UNAVAILABLE", "File storage is not available") from exc
-    old = getattr(reminder, field)
-    setattr(reminder, field, path)
-    reminder.updated_at = _now()
-    await session.commit()
+    try:
+        await session.commit()
+    except SQLAlchemyError:
+        # При разрыве связи во время COMMIT сначала выясняем, ссылается ли БД на файл.
+        try:
+            await session.rollback()
+            saved = await session.scalar(select(field).where(Reminder.id == reminder_id))
+        except SQLAlchemyError:
+            log.warning("could not verify reminder file after commit failure: %s", path)
+        else:
+            if saved != path:
+                await _forget(storage, [path])
+        raise
     if old:
         await _forget(storage, [old])
     return (await _out(storage, [reminder]))[0]
@@ -215,14 +254,16 @@ async def upload_photo(
     request: Request,
 ) -> ReminderOut:
     """Фото: JPEG q85, ≤ 1280 px, без EXIF (ТЗ 8.7.1, 12)."""
-    reminder = await _own_reminder(session, reminder_id, user)
-    raw = await _read(file, media.PHOTO_MAX_BYTES)
+    await _own_reminder(session, reminder_id, user)
+    await session.rollback()
     try:
-        jpeg = await asyncio.to_thread(media.process_photo, raw)
+        async with request.app.state.reminder_media_slots:
+            raw = await _read(file, media.PHOTO_MAX_BYTES)
+            jpeg = await asyncio.to_thread(media.process_photo, raw, file.content_type or "")
     except media.MediaError as exc:
         raise AppError(422, "INVALID_IMAGE", "File is not a supported image") from exc
     return await _replace_file(
-        session, request, reminder, "photo_path", "reminders", jpeg, "jpg", "image/jpeg"
+        session, request, reminder_id, user, Reminder.photo_path, "reminders", jpeg, "jpg", "image/jpeg"
     )
 
 
@@ -230,7 +271,7 @@ async def upload_photo(
     "/reminders/{reminder_id}/voice",
     response_model=ReminderOut,
     max_body_size=media.VOICE_MAX_BYTES + UPLOAD_OVERHEAD,
-    responses={503: {"model": ErrorResponse, "description": "Хранилище файлов недоступно"}},
+    responses={503: {"model": ErrorResponse, "description": "Хранилище или обработка аудио недоступны"}},
 )
 async def upload_voice(
     reminder_id: uuid.UUID,
@@ -240,10 +281,14 @@ async def upload_voice(
     request: Request,
 ) -> ReminderOut:
     """Голос семьи → m4a (AAC), ≤ 20 с (ТЗ 8.7.1, 9)."""
-    reminder = await _own_reminder(session, reminder_id, user)
-    raw = await _read(file, media.VOICE_MAX_BYTES)
+    await _own_reminder(session, reminder_id, user)
+    await session.rollback()
     try:
-        audio = await media.transcode_voice(raw, (file.content_type or "audio/webm").split(";")[0])
+        async with request.app.state.reminder_media_slots:
+            raw = await _read(file, media.VOICE_MAX_BYTES)
+            audio = await media.transcode_voice(raw, file.content_type or "")
+    except media.MediaUnavailable as exc:
+        raise AppError(503, "MEDIA_UNAVAILABLE", "Audio processing is not available") from exc
     except media.MediaTooLong as exc:
         raise AppError(422, "VOICE_TOO_LONG", "Voice message must be 20 seconds or shorter") from exc
     except media.MediaError as exc:
@@ -251,8 +296,9 @@ async def upload_voice(
     return await _replace_file(
         session,
         request,
-        reminder,
-        "voice_note_path",
+        reminder_id,
+        user,
+        Reminder.voice_note_path,
         "voice",
         audio.data,
         audio.extension,
@@ -310,10 +356,22 @@ def _event_out(event: ReminderEvent, kind: str, title: str) -> ReminderEventOut:
 @router.post("/reminder-events/{event_id}/confirm", response_model=ReminderEventOut)
 async def confirm_event(event_id: uuid.UUID, user: CurrentUser, session: Session) -> ReminderEventOut:
     """«Отметить вручную» (ТЗ 8.7.5): `confirmed_by = family`; повтор ничего не меняет."""
-    event = await session.get(ReminderEvent, event_id, with_for_update=True)
-    if event is None:
+    row = (
+        (
+            await session.execute(
+                select(ReminderEvent, Reminder.kind, Reminder.title)
+                .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
+                .join(CareCircleMember, CareCircleMember.recipient_id == ReminderEvent.recipient_id)
+                .where(ReminderEvent.id == event_id, CareCircleMember.user_id == user.id)
+                .with_for_update(of=ReminderEvent)
+            )
+        )
+        .tuples()
+        .one_or_none()
+    )
+    if row is None:
         raise not_found()
-    await membership_for(session, event.recipient_id, user.id)
+    event, kind, title = row
     now = _now()
     if event.status != "confirmed":
         if event.scheduled_for > now + CONFIRM_AHEAD:
@@ -323,7 +381,4 @@ async def confirm_event(event_id: uuid.UUID, user: CurrentUser, session: Session
         event.confirmed_by = "family"
         event.snoozed_until = None
         await session.commit()
-    reminder = await session.get(Reminder, event.reminder_id)
-    if reminder is None:  # удалено параллельно — событие ушло каскадом
-        raise not_found()
-    return _event_out(event, reminder.kind, reminder.title)
+    return _event_out(event, kind, title)

@@ -2,26 +2,20 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.schemas.recipients import DatabaseText
 
 ReminderKind = Literal["medication", "meal", "water", "gas", "custom"]
 EventStatus = Literal["pending", "notified", "confirmed", "missed", "skipped"]
-HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 MAX_TIMES = 12
 MAX_DRUGS = 20
-
-
-def _hhmm(value: str) -> str:
-    if not HHMM.fullmatch(value):
-        raise ValueError("time must be HH:MM in 24-hour format")
-    return value
 
 
 def _times(value: list[str]) -> list[str]:
@@ -32,14 +26,16 @@ def _days(value: list[int]) -> list[int]:
     return sorted(set(value))
 
 
-Clock = Annotated[str, AfterValidator(_hhmm)]
+Clock = Annotated[str, Field(pattern=HHMM)]
 Times = Annotated[list[Clock], Field(min_length=1, max_length=MAX_TIMES), AfterValidator(_times)]
 Days = Annotated[
-    list[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7), AfterValidator(_days)
+    list[Annotated[int, Field(strict=True, ge=1, le=7)]],
+    Field(min_length=1, max_length=7),
+    AfterValidator(_days),
 ]
 Title = Annotated[DatabaseText, Field(min_length=1, max_length=80)]
 DoseNote = Annotated[DatabaseText, Field(max_length=140)]
-EscalateAfter = Annotated[int, Field(ge=10, le=180)]
+EscalateAfter = Annotated[int, Field(strict=True, ge=10, le=180)]
 
 
 class Drug(BaseModel):
@@ -53,7 +49,7 @@ class Drug(BaseModel):
 Drugs = Annotated[list[Drug], Field(max_length=MAX_DRUGS)]
 
 
-def _check_drugs(kind: str | None, drugs: list[Drug] | None) -> None:
+def check_drugs(kind: str, drugs: list[Drug] | list[dict]) -> None:
     if drugs and kind != "medication":
         raise ValueError("drugs are allowed only for medication reminders")
 
@@ -73,7 +69,7 @@ class ReminderCreate(BaseModel):
 
     @model_validator(mode="after")
     def _rules(self) -> ReminderCreate:
-        _check_drugs(self.kind, self.drugs)
+        check_drugs(self.kind, self.drugs)
         if self.requires_confirmation is None:
             self.requires_confirmation = self.kind == "medication"
         return self
@@ -81,15 +77,15 @@ class ReminderCreate(BaseModel):
 
 class ReminderPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: ReminderKind | None = None
-    title: Title | None = None
+    kind: ReminderKind | SkipJsonSchema[None] = None
+    title: Title | SkipJsonSchema[None] = None
     dose_note: DoseNote | None = None
-    drugs: Drugs | None = None
-    times: Times | None = None
-    days_of_week: Days | None = None
-    requires_confirmation: StrictBool | None = None
-    escalate_after_min: EscalateAfter | None = None
-    active: StrictBool | None = None
+    drugs: Drugs | SkipJsonSchema[None] = None
+    times: Times | SkipJsonSchema[None] = None
+    days_of_week: Days | SkipJsonSchema[None] = None
+    requires_confirmation: StrictBool | SkipJsonSchema[None] = None
+    escalate_after_min: EscalateAfter | SkipJsonSchema[None] = None
+    active: StrictBool | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def _no_nulls(self) -> ReminderPatch:
@@ -136,9 +132,3 @@ class ReminderEventsOut(BaseModel):
     events: list[ReminderEventOut]
     adherence_7d: int | None = Field(description="% подтверждённых из событий с исходом; None — нет данных")
     adherence_30d: int | None
-
-
-def check_patch_drugs(kind: str, drugs: list[Drug] | list[dict]) -> None:
-    """Итоговые `kind` и `drugs` после PATCH: препараты — только у лекарств."""
-    if drugs and kind != "medication":
-        raise ValueError("drugs are allowed only for medication reminders")

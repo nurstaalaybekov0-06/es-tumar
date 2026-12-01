@@ -10,11 +10,13 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Protocol
+from urllib.parse import quote
 
 import httpx
 
 LIST_PAGE = 1000
 DELETE_BATCH = 1000
+SIGN_BATCH = 1000
 REQUEST_TIMEOUT_S = 15
 DELETE_TIMEOUT_S = 30
 
@@ -143,7 +145,7 @@ class SupabaseStorage:
         try:
             resp = await self._request(
                 "POST",
-                f"{self._base}/object/{self._bucket}/{path}",
+                f"{self._base}/object/{self._bucket}/{quote(path)}",
                 content=data,
                 headers={"Content-Type": content_type, "x-upsert": "true"},
             )
@@ -163,23 +165,31 @@ class SupabaseStorage:
             raise StorageError("Delete failed") from exc
 
     async def signed_urls(self, paths: list[str]) -> dict[str, str]:
-        if not paths:
-            return {}
-        try:
-            resp = await self._request(
-                "POST",
-                f"{self._base}/object/sign/{self._bucket}",
-                json={"expiresIn": SIGNED_URL_TTL_S, "paths": paths},
-            )
-            resp.raise_for_status()
-            items = resp.json()
-        except (httpx.HTTPError, ValueError):
-            return {}  # без ссылок экран покажет напоминание без фото и голоса
-        return {
-            item["path"]: f"{self._base}{item['signedURL']}"
-            for item in items
-            if isinstance(item, dict) and item.get("path") and item.get("signedURL") and not item.get("error")
-        }
+        unique_paths = list(dict.fromkeys(paths))
+        urls: dict[str, str] = {}
+        for start in range(0, len(unique_paths), SIGN_BATCH):
+            batch = unique_paths[start : start + SIGN_BATCH]
+            try:
+                resp = await self._request(
+                    "POST",
+                    f"{self._base}/object/sign/{self._bucket}",
+                    json={"expiresIn": SIGNED_URL_TTL_S, "paths": batch},
+                )
+                resp.raise_for_status()
+                items = resp.json()
+            except (httpx.HTTPError, ValueError):
+                continue  # Экран покажет напоминания без недоступных фото и голоса.
+            if not isinstance(items, list):
+                continue
+            requested = set(batch)
+            for item in items:
+                if not isinstance(item, dict) or item.get("error"):
+                    continue
+                path, url = item.get("path"), item.get("signedURL")
+                if isinstance(path, str) and path in requested and isinstance(url, str):
+                    if url.startswith(f"/object/sign/{self._bucket}/"):
+                        urls[path] = f"{self._base}{url}"
+        return urls
 
     async def _delete_files(self, client: httpx.AsyncClient, folder: str) -> int:
         # Собираем список до удаления, чтобы смещение страниц не менялось из-за наших удалений.

@@ -2304,24 +2304,27 @@ export interface components {
         };
         /** ReminderPatch */
         ReminderPatch: {
-            /** Kind */
-            kind?: ("medication" | "meal" | "water" | "gas" | "custom") | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind?: "medication" | "meal" | "water" | "gas" | "custom";
             /** Title */
-            title?: string | null;
+            title?: string;
             /** Dose Note */
             dose_note?: string | null;
             /** Drugs */
-            drugs?: components["schemas"]["Drug"][] | null;
+            drugs?: components["schemas"]["Drug"][];
             /** Times */
-            times?: string[] | null;
+            times?: string[];
             /** Days Of Week */
-            days_of_week?: number[] | null;
+            days_of_week?: number[];
             /** Requires Confirmation */
-            requires_confirmation?: boolean | null;
+            requires_confirmation?: boolean;
             /** Escalate After Min */
-            escalate_after_min?: number | null;
+            escalate_after_min?: number;
             /** Active */
-            active?: boolean | null;
+            active?: boolean;
         };
         /** SequenceAttempt */
         SequenceAttempt: {
@@ -4222,6 +4225,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Хранилище файлов недоступно */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Ошибка API */
             default: {
                 headers: {
@@ -4363,7 +4375,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Хранилище файлов недоступно */
+            /** @description Хранилище или обработка аудио недоступны */
             503: {
                 headers: {
                     [name: string]: unknown;
