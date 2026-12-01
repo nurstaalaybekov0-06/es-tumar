@@ -46,5 +46,12 @@ async def run_tick(
     if not secret or not x_cron_secret or not hmac.compare_digest(secret.encode(), x_cron_secret.encode()):
         raise AppError(401, "UNAUTHORIZED", "Invalid cron secret")
     state = request.app.state
-    stats = await tick(state.engine, state.sessionmaker, state.telegram, datetime.now(UTC))
+    stats = await tick(
+        state.engine,
+        state.sessionmaker,
+        state.telegram,
+        datetime.now(UTC),
+        frontend_url=state.settings.PUBLIC_FRONTEND_URL,
+        storage=state.storage,
+    )
     return TickOut(**stats.public())

@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.family import reminders as reminders_api
 from app.main import create_app
+from app.models import Alert
+from app.services import scheduler
 from app.services.scheduler import LOCK_ID, TickStats, tick
+from app.services.telegram import Outgoing
 from tests.api.conftest import client_for
 from tests.api.test_devices import code_for, new_recipient, pair
 from tests.api.test_recipients import OWNER, FakeStorage, sql
@@ -48,7 +53,14 @@ class Env:
     clock: list[datetime]
 
     async def tick(self, at: datetime) -> TickStats:
-        return await tick(self.app.state.engine, self.app.state.sessionmaker, self.sender, at)
+        return await tick(
+            self.app.state.engine,
+            self.app.state.sessionmaker,
+            self.sender,
+            at,
+            frontend_url="https://es.test",
+            storage=self.app.state.storage,
+        )
 
     async def recipient(self, **over: object) -> str:
         rid = await new_recipient(self.c, OWNER, **over)
@@ -148,6 +160,31 @@ async def test_without_confirmation_skipped_after_two_hours(env: Env) -> None:
     assert await env.alerts("missed_reminder") == 0
 
 
+async def test_notification_window_includes_exactly_two_hours(env: Env) -> None:
+    rid = await env.recipient()
+    await env.reminder(rid, times=["07:59", "08:00", "10:01"], escalate_after_min=180)
+    stats = await env.tick(local(1, "10:00"))
+    assert (stats.notified, stats.missed) == (1, 0)
+    assert await sql(
+        env.url,
+        "select status from reminder_events where scheduled_for <= :t order by scheduled_for",
+        t=local(1, "10:00"),
+    ) == [("pending",), ("notified",)]
+
+
+async def test_locked_event_is_left_for_the_next_tick(env: Env) -> None:
+    rid = await env.recipient()
+    reminder = await env.reminder(rid)
+    async with env.app.state.engine.begin() as conn:
+        await conn.execute(
+            text("select id from reminder_events where reminder_id = :r for update"),
+            {"r": reminder["id"]},
+        )
+        assert (await env.tick(local(1, "08:30"))).missed == 0
+    assert (await env.tick(local(1, "08:31"))).missed == 1
+    assert await env.alerts("missed_reminder") == 1
+
+
 async def test_changed_reminder_keeps_tick_consistent(env: Env) -> None:
     rid = await env.recipient()
     r = await env.reminder(rid, times=["08:00", "21:00"])
@@ -192,6 +229,9 @@ async def test_checkin_missed_one_alert_per_day(env: Env) -> None:
     assert (await env.tick(local(1, "11:00"))).checkin_alerts == 1
     assert (await env.tick(local(1, "11:30"))).checkin_alerts == 0
     assert await env.alerts("checkin_missed") == 1
+    assert await sql(env.url, "select created_at from alerts where kind = 'checkin_missed'") == [
+        (local(1, "11:00"),)
+    ]
     assert "нет утренней отметки" in env.sender.sent[-1][1]
     assert (await env.tick(local(2, "11:00"))).checkin_alerts == 1  # на следующий день — снова
 
@@ -228,7 +268,7 @@ async def test_daily_job_once_at_20_with_iqcode_reminder(env: Env) -> None:
     assert (await env.tick(local(1, "19:59"))).daily_jobs == 0
     stats = await env.tick(local(1, "20:00"))
     assert (stats.daily_jobs, stats.iqcode_reminders) == (1, 1)
-    assert "пора заполнить опросник" in env.sender.sent[-1][1]
+    assert "пора заполнить опросник" in env.sender.sent[-1][1].lower()
     assert (await env.tick(local(1, "20:01"))).daily_jobs == 0
     assert await sql(
         env.url, "select last_daily_job_on, iqcode_reminded_on from care_recipients where id = :r", r=rid
@@ -245,6 +285,47 @@ async def test_daily_job_without_index_in_supervised_mode(env: Env) -> None:
     assert await sql(env.url, "select count(*) from index_snapshots where recipient_id = :r", r=rid) == [(0,)]
 
 
+async def test_daily_jobs_use_recipient_local_day(env: Env) -> None:
+    bishkek = await env.recipient()
+    london = await env.recipient(timezone="UTC")
+    assert (await env.tick(local(1, "20:00"))).daily_jobs == 1
+    assert (await env.tick(local(2, "00:00"))).daily_jobs == 0
+    assert (await env.tick(local(2, "02:00"))).daily_jobs == 1
+    for rid in (bishkek, london):
+        assert await sql(env.url, "select last_daily_job_on from care_recipients where id = :r", r=rid) == [
+            (local(1, "20:00").date(),)
+        ]
+
+
+async def test_rolled_back_daily_job_does_not_send_and_other_recipient_runs(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = uuid.UUID(await env.recipient())
+    healthy = uuid.UUID(await env.recipient())
+    refresh_signals = scheduler.refresh_signals
+
+    async def run_rules(session: AsyncSession, rid: uuid.UUID, day: date, *, now: datetime) -> list[Alert]:
+        assert await session.scalar(text("select 1 from index_snapshots where recipient_id = :r"), {"r": rid})
+        alert = Alert(recipient_id=rid, kind="decline", severity="warning", created_at=now)
+        session.add(alert)
+        await session.flush()
+        return [alert]
+
+    async def refresh(session: AsyncSession, rid: uuid.UUID, now: datetime) -> list[Outgoing]:
+        assert await session.scalar(text("select 1 from alerts where recipient_id = :r"), {"r": rid})
+        if rid == broken:
+            raise RuntimeError("signals failed after generating an alert")
+        return await refresh_signals(session, rid, now)
+
+    monkeypatch.setattr(scheduler, "run_rules", run_rules)
+    monkeypatch.setattr(scheduler, "refresh_signals", refresh)
+    stats = await env.tick(local(1, "20:00"))
+    assert (stats.daily_jobs, stats.rule_alerts) == (1, 1)
+    assert await sql(env.url, "select recipient_id from alerts where kind = 'decline'") == [(healthy,)]
+    declines = [message for _, message in env.sender.sent if "ниже личной нормы" in message]
+    assert len(declines) == 1 and declines[0].endswith(f"https://es.test/family/{healthy}")
+
+
 async def test_cleanup_old_pings_and_expired_codes(env: Env) -> None:
     rid = await env.recipient()
     await code_for(env.c, rid, OWNER)
@@ -259,6 +340,62 @@ async def test_cleanup_old_pings_and_expired_codes(env: Env) -> None:
     assert stats.cleaned == 2
     assert await sql(env.url, "select count(*) from location_pings") == [(1,)]
     assert await sql(env.url, "select count(*) from pairing_codes") == [(0,)]
+
+
+async def test_cleanup_keeps_latest_ping_and_deletes_token_at_expiry(env: Env) -> None:
+    rid = await env.recipient()
+    now = local(1, "07:00")
+    await sql(
+        env.url,
+        "insert into location_pings (recipient_id, lat, lng, created_at) values (:r, 42.8, 74.6, :t)",
+        r=rid,
+        t=now - timedelta(days=8),
+    )
+    for token, expiry in (("expired", now), ("current", now + timedelta(seconds=1))):
+        await sql(
+            env.url,
+            "insert into telegram_link_tokens (token_hash, user_id, expires_at) values (:h, :u, :t)",
+            h=token,
+            u=OWNER,
+            t=expiry,
+        )
+    assert (await env.tick(now)).cleaned == 1
+    assert await sql(env.url, "select count(*) from location_pings") == [(1,)]
+    assert await sql(env.url, "select token_hash from telegram_link_tokens") == [("current",)]
+
+
+async def test_cleanup_retries_audio_delete_and_keeps_test_metrics(env: Env) -> None:
+    rid = await env.recipient()
+    now = local(1, "07:00")
+    storage: FakeStorage = env.app.state.storage
+    for path, created in (
+        ("old.ogg", now - timedelta(days=90, seconds=1)),
+        ("current.ogg", now - timedelta(days=90)),
+    ):
+        await storage.upload(path, b"test audio", "audio/ogg")
+        await sql(
+            env.url,
+            """
+            insert into speech_tests (recipient_id, status, audio_path, metrics, created_at)
+            values (:r, 'unavailable', :p, '{"n": 1}', :t)
+            """,
+            r=rid,
+            p=path,
+            t=created,
+        )
+    storage.fail = True
+    assert (await env.tick(now)).cleaned == 0
+    assert set(storage.objects) == {"old.ogg", "current.ogg"}
+    storage.fail = False
+    assert (await env.tick(now)).cleaned == 1
+    assert (await env.tick(now)).cleaned == 0
+    assert set(storage.objects) == {"current.ogg"}
+    assert await sql(
+        env.url, "select audio_path, (metrics->>'n')::int from speech_tests order by created_at"
+    ) == [
+        (None, 1),
+        ("current.ogg", 1),
+    ]
 
 
 # --- эндпоинт -----------------------------------------------------------------------------------

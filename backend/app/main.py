@@ -71,7 +71,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.ENABLE_INTERNAL_SCHEDULER:
                 # Локально тик раз в минуту в фоне; в проде его вызывает cron-job.org (ТЗ 8.7.3).
                 scheduler = asyncio.create_task(
-                    run_periodically(engine, app.state.sessionmaker, lambda: app.state.telegram)
+                    run_periodically(
+                        engine,
+                        app.state.sessionmaker,
+                        lambda: app.state.telegram,
+                        frontend_url=settings.PUBLIC_FRONTEND_URL,
+                        storage=app.state.storage,
+                    )
                 )
             try:
                 yield
