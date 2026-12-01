@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation } from "react-router";
 
-import { readStoredLanguage, setLanguage } from "@/i18n";
 import { deviceToken } from "@/lib/deviceToken";
 
+import { readElderLanguage } from "./deviceLanguage";
 import { ElderLayout } from "./ElderLayout";
 import { BigButton } from "./ui/BigButton";
 import { useDeviceMe, useDeviceSession } from "./useDeviceMe";
@@ -16,7 +16,7 @@ const BEFORE_CONSENT = new Set(["/app/setup", "/app/consent"]);
  * До согласия пожилого — только настройка и экран согласия (ТЗ 4.3, шаг 6).
  */
 export function RequireDevice() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const location = useLocation();
   const { token, version } = useDeviceSession();
   const [restored, setRestored] = useState(() => Boolean(deviceToken.read()));
@@ -31,11 +31,12 @@ export function RequireDevice() {
     return () => { active = false; };
   }, [restored]);
   const locale = me.data?.locale;
+  const recipientId = me.data?.id;
   useLayoutEffect(() => {
-    if (!locale || initializedLanguage.current === version) return;
+    if (!locale || !recipientId || initializedLanguage.current === version) return;
     initializedLanguage.current = version;
-    void setLanguage(readStoredLanguage() ?? locale);
-  }, [locale, version]);
+    void i18n.changeLanguage(readElderLanguage(recipientId) ?? locale);
+  }, [i18n, locale, recipientId, version]);
 
   if (restored && token === null) return <Navigate to="/app/pair" replace />;
   const path = location.pathname.replace(/\/+$/, "").toLowerCase();

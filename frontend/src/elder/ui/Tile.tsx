@@ -9,7 +9,7 @@ export function Tile({ to, icon, label, badge, className }: { to: string; icon: 
     <Link
       to={to}
       className={cn(
-        "relative flex min-h-tile flex-col items-center justify-center gap-3 rounded-lg border-2 border-ink bg-paper p-4 text-center text-elder-lg font-semibold",
+        "flex min-h-tile flex-col items-center justify-center gap-3 rounded-lg border-2 border-ink bg-paper py-4 text-center text-elder font-semibold sm:px-4 sm:text-elder-lg",
         "hover:bg-sage motion-safe:transition-colors motion-safe:duration-150",
         className,
       )}
@@ -17,8 +17,8 @@ export function Tile({ to, icon, label, badge, className }: { to: string; icon: 
       <span aria-hidden="true" className="text-primary">
         {icon}
       </span>
-      <span>{label}</span>
-      {badge && <span className="absolute top-2 right-2 rounded-full bg-primary px-3 py-0.5 text-elder text-on-primary">{badge}</span>}
+      <span className="w-full wrap-anywhere">{label}</span>
+      {badge && <span className="max-w-full rounded-full bg-primary px-3 py-0.5 text-elder wrap-anywhere text-on-primary">{badge}</span>}
     </Link>
   );
 }

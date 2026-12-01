@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { localClock, localDate, partOfDay } from "./time";
+import { localClock, localDate, partOfDay, safeTimeZone } from "./time";
 
 describe("часть суток (ТЗ 8.20): границы", () => {
   it.each([
@@ -28,6 +28,26 @@ describe("время и дата в поясе подопечного", () => {
 
   it("дата через Intl: ru-RU и ky-KG", () => {
     expect(localDate(now, "Asia/Bishkek", "ru")).toBe("вторник, 1 декабря");
-    expect(localDate(now, "Asia/Bishkek", "ky")).not.toBe("");
+    expect(localDate(now, "Asia/Bishkek", "ky")).toBe("1-декабрь, шейшемби");
+  });
+
+  it("при отсутствии кыргызской локали показывает ту же местную дату по-русски", () => {
+    const DateTimeFormat = Intl.DateTimeFormat;
+    const mock = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locales, options) {
+      const requested = Array.isArray(locales) ? locales : [locales];
+      const supported = requested.filter((locale) => locale === "ru-RU" || locale === "en-GB");
+      return new DateTimeFormat(supported.length > 0 ? supported : "en-US", options);
+    });
+    try {
+      expect(localDate(now, "Asia/Bishkek", "ky")).toBe("вторник, 1 декабря");
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("при неизвестном часовом поясе использует Бишкек", () => {
+    expect(safeTimeZone("Europe/Moscow")).toBe("Europe/Moscow");
+    expect(safeTimeZone("Invalid/Zone")).toBe("Asia/Bishkek");
+    expect(safeTimeZone(undefined)).toBe("Asia/Bishkek");
   });
 });

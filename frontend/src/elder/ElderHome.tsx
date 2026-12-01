@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, type Schemas } from "@/api/client";
@@ -14,12 +14,40 @@ import { useDeviceMe } from "./useDeviceMe";
 
 type Me = Schemas["DeviceMe"];
 
-/** Текущее время, обновляется каждые 15 с (минуты на экране меняются вовремя). */
+const MINUTE_MS = 60_000;
+
+const tiles = {
+  practice: { to: "/app/practice", Icon: PracticeIcon },
+  who: { to: "/app/who", Icon: WhoIcon },
+  call: { to: "/app/call", Icon: CallIcon },
+  home: { to: "/app/home-info", Icon: HomeIcon },
+};
+const tileOrder = {
+  independent: ["practice", "who", "call", "home"],
+  supported: ["call", "who", "home", "practice"],
+} as const;
+
 function useNow(): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 15_000);
-    return () => window.clearInterval(id);
+    function scheduleTick() {
+      return window.setTimeout(tick, MINUTE_MS - Date.now() % MINUTE_MS);
+    }
+    let timer = scheduleTick();
+    function tick() {
+      setNow(new Date());
+      timer = scheduleTick();
+    }
+    function syncWhenVisible() {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      tick();
+    }
+    document.addEventListener("visibilitychange", syncWhenVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", syncWhenVisible);
+    };
   }, []);
   return now;
 }
@@ -27,7 +55,10 @@ function useNow(): Date {
 /** `/app` — главный экран по режиму поддержки (ТЗ 5.2, 8.16): полный, упрощённый, «Простой экран». */
 export function ElderHome() {
   const me = useDeviceMe();
+  const sentHeartbeat = useRef(false);
   useEffect(() => {
+    if (sentHeartbeat.current) return;
+    sentHeartbeat.current = true;
     // При открытии — отметка «был в приложении» (ТЗ 8.9.2); геолокация — отдельной задачей.
     void api.POST("/api/device/heartbeat", { body: { client_ts: new Date().toISOString() } }).catch(() => undefined);
   }, []);
@@ -40,25 +71,26 @@ export function HomeScreen({ me }: { me: Me }) {
   const now = useNow();
   const zone = safeTimeZone(me.timezone);
   const clock = localClock(now, zone);
-  const simple = me.support_level === "supervised";
+  const level = me.support_level;
+  const simple = level === "supervised";
 
   return (
-    <ElderLayout home>
+    <ElderLayout home className="max-sm:px-3">
       <header className="flex flex-col items-center gap-1 text-center">
         <p className={cn("font-semibold tabular-nums", simple ? "text-elder-hero" : "text-elder-time")} data-testid="elder-time">
           <time dateTime={now.toISOString()}>{clock.text}</time>
         </p>
         <p className={simple ? "text-elder-h font-semibold" : "text-elder-lg"}>{localDate(now, zone, i18n.language)}</p>
-        {me.support_level !== "supported" && (
+        {level !== "supported" && (
           <p className={simple ? "text-elder-h" : "text-elder"}>{t(`elder.partOfDay.${partOfDay(clock.hour)}`)}</p>
         )}
       </header>
 
-      {me.support_level === "independent" && (
-        <p className="text-elder-lg font-semibold">{t("elder.greeting", { name: me.display_name })}</p>
+      {level === "independent" && (
+        <p className="text-elder-lg font-semibold wrap-anywhere">{t("elder.greeting", { name: me.display_name })}</p>
       )}
 
-      {me.support_level === "independent" && me.test_due && (
+      {level === "independent" && me.test_due && (
         <BigLink to="/app/check" className="flex-col gap-1">
           <span>{t("elder.checkDueTitle")}</span>
           <span className="text-elder font-normal">{t("elder.checkDueLead")}</span>
@@ -66,23 +98,25 @@ export function HomeScreen({ me }: { me: Me }) {
       )}
 
       {simple ? (
-        <BigLink to="/app/call" className="min-h-control-xl text-elder-h">
+        <BigLink to="/app/call" size="large">
           {t("elder.callFamily")}
         </BigLink>
       ) : (
         <nav aria-label={t("common.appName")} className="grid grid-cols-2 gap-4">
-          <Tile to="/app/practice" icon={<PracticeIcon />} label={t("elder.tile.practice")} />
-          <Tile to="/app/who" icon={<WhoIcon />} label={t("elder.tile.who")} />
-          <Tile to="/app/call" icon={<CallIcon />} label={t("elder.tile.call")} />
-          <Tile to="/app/home-info" icon={<HomeIcon />} label={t("elder.tile.home")} />
+          {tileOrder[level].map((key) => {
+            const { to, Icon } = tiles[key];
+            return <Tile key={key} to={to} icon={<Icon />} label={t(`elder.tile.${key}`)} />;
+          })}
         </nav>
       )}
 
-      <BigLink to="/app/help" variant="danger" className={simple ? "min-h-control-xl text-elder-h" : undefined}>
-        {t("elder.help")}
-      </BigLink>
+      <div className="sticky bottom-0 z-10 bg-paper py-2">
+        <BigLink to="/app/help" variant="danger" size={simple ? "large" : undefined}>
+          {t("elder.help")}
+        </BigLink>
+      </div>
 
-      <ElderLanguageSwitch />
+      <ElderLanguageSwitch recipientId={me.id} />
     </ElderLayout>
   );
 }

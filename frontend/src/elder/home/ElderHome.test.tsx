@@ -1,11 +1,16 @@
-import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
+import { DEVICE_TOKEN_KEY } from "@/lib/session";
 
-import { HomeScreen } from "../ElderHome";
+import { ElderHome, HomeScreen } from "../ElderHome";
+import { ElderShell } from "../ElderShell";
+import { RequireDevice } from "../RequireDevice";
 
 const ME: Schemas["DeviceMe"] = {
   id: "r1",
@@ -34,10 +39,17 @@ function show(over: Partial<Schemas["DeviceMe"]>) {
 }
 
 beforeEach(async () => {
+  localStorage.clear();
   await i18n.changeLanguage("ru");
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-30T03:05:00Z")); // 09:05 утра в Бишкеке
-  return () => vi.useRealTimers();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const tiles = () => within(screen.queryByRole("navigation") ?? document.createElement("nav")).queryAllByRole("link");
@@ -50,11 +62,17 @@ describe("главный экран пожилого по режимам (ТЗ 5
     expect(screen.getByText("понедельник, 30 ноября")).toBeInTheDocument();
     expect(screen.getByText("Сейчас утро")).toBeInTheDocument();
     expect(screen.getByText("Здравствуйте, Апа!")).toBeInTheDocument();
-    expect(tiles().map((a) => a.textContent)).toEqual(["Занятия", "Кто это?", "Позвонить", "Мой дом"]);
+    expect(tiles().map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Занятия", "/app/practice"], ["Кто это?", "/app/who"], ["Позвонить", "/app/call"], ["Мой дом", "/app/home-info"],
+    ]);
     for (const tile of tiles()) expect(tile).toHaveClass("min-h-tile");
     const help = screen.getByRole("link", { name: "Помощь" });
-    expect(help).toHaveClass("bg-danger", "min-h-control-lg", "w-full");
-    expect(screen.getByRole("group", { name: "Язык" })).toBeInTheDocument();
+    expect(help).toHaveClass("border-danger", "bg-danger-hover", "text-on-danger", "min-h-control-lg", "w-full");
+    expect(help).toHaveAttribute("href", "/app/help");
+    const languages = within(screen.getByRole("group", { name: "Язык" })).getAllByRole("button");
+    expect(languages.map((button) => button.textContent)).toEqual(["Кыргызча", "Русский"]);
+    for (const button of languages) expect(button).toHaveClass("min-h-control-lg");
+    expect(screen.queryByRole("link", { name: /Пора пройти проверку/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Домой" })).not.toBeInTheDocument(); // на главном «Домой» не нужен
   });
 
@@ -66,7 +84,9 @@ describe("главный экран пожилого по режимам (ТЗ 5
   it("«С поддержкой»: время и дата, 4 плитки и «Помощь», без баннера проверки", () => {
     show({ support_level: "supported", test_due: true });
     expect(screen.getByText("понедельник, 30 ноября")).toBeInTheDocument();
-    expect(tiles()).toHaveLength(4);
+    expect(tiles().map((a) => a.textContent)).toEqual(["Позвонить", "Кто это?", "Мой дом", "Занятия"]);
+    expect(screen.queryByText("Здравствуйте, Апа!")).not.toBeInTheDocument();
+    expect(screen.queryByText("Сейчас утро")).not.toBeInTheDocument();
     expect(screen.queryByText(/Пора пройти проверку/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Помощь" })).toBeInTheDocument();
   });
@@ -75,16 +95,106 @@ describe("главный экран пожилого по режимам (ТЗ 5
     show({ support_level: "supervised", test_due: true });
     expect(screen.getByTestId("elder-time")).toHaveClass("text-elder-hero");
     expect(screen.getByText("Сейчас утро")).toBeInTheDocument();
+    expect(screen.getByText("понедельник, 30 ноября")).toHaveClass("text-elder-h");
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Позвонить родным" })).toHaveClass("min-h-control-xl");
-    expect(screen.getByRole("link", { name: "Помощь" })).toHaveClass("min-h-control-xl", "bg-danger");
+    const call = screen.getByRole("link", { name: "Позвонить родным" });
+    const help = screen.getByRole("link", { name: "Помощь" });
+    expect(call).toHaveAttribute("href", "/app/call");
+    expect(help).toHaveClass("border-danger", "bg-danger-hover");
+    for (const action of [call, help]) {
+      expect(action).toHaveClass("min-h-control-xl", "text-elder-h");
+      expect(action).not.toHaveClass("text-elder-lg");
+    }
     expect(screen.queryByText(/Пора пройти проверку/)).not.toBeInTheDocument();
   });
 
   it("кыргызский интерфейс — дата и подписи на кыргызском", async () => {
     await i18n.changeLanguage("ky");
     show({ support_level: "independent" });
+    expect(screen.getByText("30-ноябрь, дүйшөмбү")).toBeInTheDocument();
     expect(screen.getByText("Азыр эртең менен")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Жардам" })).toBeInTheDocument();
   });
+
+  it("меняет минуту, дату и часть суток по границам времени подопечного", () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-11-30T20:59:59.750Z")); // 23:59 в Москве
+    show({ timezone: "Europe/Moscow" });
+    expect(screen.getByTestId("elder-time")).toHaveTextContent("23:59");
+    expect(screen.getByText("понедельник, 30 ноября")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(250));
+    expect(screen.getByTestId("elder-time")).toHaveTextContent("00:00");
+    expect(screen.getByText("вторник, 1 декабря")).toBeInTheDocument();
+    vi.setSystemTime(new Date("2026-12-01T01:59:59.750Z")); // 04:59 в Москве, вкладка была в фоне
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(screen.getByText("Сейчас ночь")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(250));
+    expect(screen.getByTestId("elder-time")).toHaveTextContent("05:00");
+    expect(screen.getByText("Сейчас утро")).toBeInTheDocument();
+  });
+});
+
+function openHome(over: Partial<Schemas["DeviceMe"]> = {}) {
+  localStorage.setItem(DEVICE_TOKEN_KEY, "test-device-token");
+  const heartbeat = vi.fn<(request: Request) => Promise<Response>>().mockRejectedValue(new TypeError("offline"));
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/device/heartbeat") return heartbeat(request);
+    if (path === "/api/device/me") return Response.json({ ...ME, ...over });
+    throw new Error(`Unexpected request: ${request.url}`);
+  });
+  const router = createMemoryRouter([{
+    path: "/app", element: <ElderShell />, children: [{
+      element: <RequireDevice />, children: [
+        { index: true, element: <ElderHome /> },
+        { path: "help", element: <p>SOS</p> },
+      ],
+    }],
+  }], { initialEntries: ["/app"] });
+  const view = render(
+    <StrictMode>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  return { heartbeat, router, unmount: view.unmount };
+}
+
+it("heartbeat отправляется один раз на открытие в StrictMode, при ошибке сети экран остаётся доступен", async () => {
+  const { heartbeat, router } = openHome();
+  expect(await screen.findByText("Здравствуйте, Апа!")).toBeInTheDocument();
+  await waitFor(() => expect(heartbeat).toHaveBeenCalledTimes(1));
+  const request = heartbeat.mock.calls[0]![0];
+  expect(request.method).toBe("POST");
+  expect(request.headers.get("X-Device-Token")).toBe("test-device-token");
+  expect(await request.json()).toEqual({ client_ts: "2026-11-30T03:05:00.000Z" });
+  expect(screen.getByRole("link", { name: "Помощь" })).toBeInTheDocument();
+  await act(() => router.navigate("/app/help"));
+  await act(() => router.navigate("/app"));
+  await waitFor(() => expect(heartbeat).toHaveBeenCalledTimes(2));
+});
+
+it("открывает язык подопечного и сохраняет выбор на его телефоне отдельно от языка сайта", async () => {
+  localStorage.setItem("es.lang", "ru");
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const first = openHome({ locale: "ky" });
+  expect(await screen.findByText("Саламатсызбы, Апа!")).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Русский" })));
+  expect(screen.getByRole("button", { name: "Русский" })).toHaveAttribute("aria-pressed", "true");
+  expect(document.documentElement.lang).toBe("ru");
+  first.unmount();
+
+  const again = openHome({ locale: "ky" });
+  expect(await screen.findByText("Здравствуйте, Апа!")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Кыргызча" }));
+  expect(await screen.findByText("Саламатсызбы, Апа!")).toBeInTheDocument();
+  expect(localStorage.getItem("es.lang")).toBe("ru");
+  again.unmount();
+
+  openHome({ id: "r2", locale: "ru" });
+  expect(await screen.findByText("Здравствуйте, Апа!")).toBeInTheDocument();
 });
