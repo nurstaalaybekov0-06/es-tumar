@@ -7,6 +7,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.i18n.findings import Lang
+from app.i18n.telegram import TEMPLATES, render
+from app.services.reminders import planned_times
 from app.services.scheduler import checkin_due, daily_job_due, iqcode_reminder_due
 
 TZ = ZoneInfo("Asia/Bishkek")
@@ -57,3 +60,49 @@ def test_iqcode_reminder_every_90_days_not_more_than_weekly() -> None:
     assert iqcode_reminder_due(today, date(2026, 9, 2), None)  # 90 дней
     assert not iqcode_reminder_due(today, date(2026, 1, 1), date(2026, 11, 25))  # 6 дней назад уже напоминали
     assert iqcode_reminder_due(today, date(2026, 1, 1), date(2026, 11, 24))
+
+
+def test_local_day_and_timezone_boundaries() -> None:
+    tokyo = ZoneInfo("Asia/Tokyo")
+    utc = ZoneInfo("UTC")
+    now = at("21:00")
+    assert now.astimezone(tokyo).isoformat() == "2026-12-02T00:00:00+09:00"
+    assert daily_job_due(now, None)
+    assert not daily_job_due(now.astimezone(tokyo), None)
+    assert not daily_job_due(now.astimezone(utc), None)
+    assert daily_job_due(at("00:00", 2).astimezone(utc).replace(hour=20), None)
+    assert not daily_job_due(now, date(2026, 12, 2))  # старый тик не откатывает маркер
+    assert not checkin_due(now, DEADLINE, None, None, date(2026, 12, 2))
+
+
+def test_reminder_planning_after_local_midnight() -> None:
+    now = at("00:00", 2)
+    assert planned_times(["00:00", "23:59"], [3], "Asia/Bishkek", now) == [
+        at("00:00", 2),
+        at("23:59", 2),
+    ]
+    assert planned_times(["00:00", "23:59"], [2], "UTC", now) == [
+        datetime(2026, 12, 1, 23, 59, tzinfo=ZoneInfo("UTC")),
+    ]
+
+
+@pytest.mark.parametrize("lang", ["ru", "ky"])
+def test_scheduler_templates(lang: Lang) -> None:
+    assert TEMPLATES["ru"].keys() == TEMPLATES["ky"].keys()
+    name = "Бейтап {name}"
+    params = {"title": "Напоминание {time}", "time": "08:00", "total": 6, "url": "https://es.test/family/1"}
+    for template in (
+        "missed_reminder",
+        "checkin_missed",
+        "decline",
+        "decline_orientation",
+        "clock_drop",
+        "iqcode_due",
+    ):
+        message = render(lang, template, name=name, params=params)
+        assert name in message
+        assert all(word not in message.lower() for word in ("деменц", "альцгеймер", "диагноз", "(а)"))
+    reminder = render(lang, "missed_reminder", name=name, params=params)
+    assert "Напоминание {time}" in reminder and "08:00" in reminder
+    assert "(6/10)" in render(lang, "clock_drop", name=name, params=params)
+    assert render(lang, "decline", name=name, params=params).endswith(params["url"])

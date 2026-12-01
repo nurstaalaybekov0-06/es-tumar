@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
@@ -21,6 +23,7 @@ from app.i18n.telegram import render
 from app.models import Alert, CareCircleMember, CareRecipient, Profile, TelegramLink
 
 logger = logging.getLogger(__name__)
+MAX_CONCURRENT_SENDS = 10  # ТЗ 8.7.3
 
 
 class TelegramSender(Protocol):
@@ -58,33 +61,50 @@ async def deliver(session: AsyncSession, sender: TelegramSender, messages: list[
 
     Ошибка одного чата не мешает остальным. Возвращает число отправленных сообщений.
     """
-    sent_total = 0
-    for message in messages:
-        chats = await session.execute(
-            select(TelegramLink.chat_id, Profile.locale, CareRecipient.display_name)
-            .join(CareCircleMember, CareCircleMember.user_id == TelegramLink.user_id)
-            .join(CareRecipient, CareRecipient.id == CareCircleMember.recipient_id)
-            .outerjoin(Profile, Profile.id == TelegramLink.user_id)
-            .where(CareCircleMember.recipient_id == message.recipient_id)
-            .order_by(TelegramLink.chat_id)
+    if not messages:
+        return 0
+    chats = await session.execute(
+        select(
+            CareCircleMember.recipient_id, TelegramLink.chat_id, Profile.locale, CareRecipient.display_name
         )
-        # Возвращаем соединение в пул до сетевых вызовов.
-        recipients = chats.tuples().all()
-        await session.commit()
-        sent = 0
-        for chat_id, locale, name in recipients:
-            lang: Lang = locale if locale in LANGS else "ru"
-            text = render(lang, message.template, name=name, params=message.params)
+        .select_from(TelegramLink)
+        .join(CareCircleMember, CareCircleMember.user_id == TelegramLink.user_id)
+        .join(CareRecipient, CareRecipient.id == CareCircleMember.recipient_id)
+        .outerjoin(Profile, Profile.id == TelegramLink.user_id)
+        .where(CareCircleMember.recipient_id.in_({m.recipient_id for m in messages}))
+        .order_by(TelegramLink.chat_id)
+    )
+    targets: dict[uuid.UUID, list[tuple[int, Lang, str]]] = defaultdict(list)
+    for recipient_id, chat_id, locale, name in chats.tuples():
+        lang: Lang = locale if locale in LANGS else "ru"
+        targets[recipient_id].append((chat_id, lang, name))
+    await session.commit()
+
+    batches: dict[int, list[tuple[Outgoing, Lang, str]]] = defaultdict(list)
+    for message in messages:
+        for chat_id, lang, name in targets[message.recipient_id]:
+            batches[chat_id].append((message, lang, name))
+    limit = asyncio.Semaphore(MAX_CONCURRENT_SENDS)
+
+    async def send_chat(chat_id: int, batch: list[tuple[Outgoing, Lang, str]]) -> list[uuid.UUID | None]:
+        sent = []
+        # Порядок сообщений в одном чате сохраняется.
+        for message, lang, name in batch:
             try:
-                await sender.send_message(chat_id, text)
+                body = render(lang, message.template, name=name, params=message.params)
+                async with limit:
+                    await sender.send_message(chat_id, body)
             except Exception:  # сбой одного чата не должен остановить остальные
                 logger.warning("TELEGRAM_SEND_FAILED template=%s", message.template)
                 continue
-            sent += 1
-        if sent and message.alert_id is not None:
-            await session.execute(
-                update(Alert).where(Alert.id == message.alert_id).values(telegram_sent_at=datetime.now(UTC))
-            )
-            await session.commit()
-        sent_total += sent
-    return sent_total
+            sent.append(message.alert_id)
+        return sent
+
+    sent = await asyncio.gather(*(send_chat(chat_id, batch) for chat_id, batch in batches.items()))
+    alerts = {alert_id for batch in sent for alert_id in batch if alert_id is not None}
+    if alerts:
+        await session.execute(
+            update(Alert).where(Alert.id.in_(alerts)).values(telegram_sent_at=datetime.now(UTC))
+        )
+        await session.commit()
+    return sum(len(batch) for batch in sent)

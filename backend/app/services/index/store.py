@@ -220,7 +220,9 @@ async def _rule_alert_history(
     return recent_alerts, alerted_results
 
 
-async def run_rules(session: AsyncSession, recipient_id: uuid.UUID, day: date) -> list[Alert]:
+async def run_rules(
+    session: AsyncSession, recipient_id: uuid.UUID, day: date, *, now: datetime | None = None
+) -> list[Alert]:
     """Применить R1–R3 и R5 за местный день. Вызывающий завершает транзакцию."""
     # FOR NO KEY UPDATE сериализует запуски для подопечного и совместим с проверкой внешних ключей.
     recipient = await session.scalar(
@@ -278,6 +280,7 @@ async def run_rules(session: AsyncSession, recipient_id: uuid.UUID, day: date) -
             kind=hit.kind,
             severity=hit.severity,
             payload=payload,
+            created_at=now,
         )
         session.add(alert)
         created.append(alert)
