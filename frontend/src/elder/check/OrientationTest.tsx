@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/ui/cn";
 
-import { useGameClock } from "../games/useGameClock";
+import { useStopwatch } from "./useStopwatch";
 import { BigButton } from "../ui/BigButton";
 import { localParts, ORIENTATION_ORDER, PARTS, scoreOrientation, SEASONS, yearOptions, type OrientationAnswers, type OrientationKey } from "./orientation";
 
@@ -26,7 +26,7 @@ export function OrientationTest({ timeZone, onDone }: { timeZone: string; onDone
   const [answers, setAnswers] = useState<Partial<OrientationAnswers>>({});
   const [times, setTimes] = useState<number[]>([]);
   const [askedAt, setAskedAt] = useState(0);
-  const clock = useGameClock();
+  const clock = useStopwatch();
   const locale = i18n.language === "ky" ? "ky-KG" : "ru-RU";
   const [years] = useState(() => yearOptions(new Date().getFullYear()));
   const weekdays = useMemo(() => {

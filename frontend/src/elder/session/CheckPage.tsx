@@ -14,7 +14,7 @@ import { ElderLayout } from "../ElderLayout";
 import { safeTimeZone } from "../home/time";
 import { BigButton } from "../ui/BigButton";
 import { useDeviceMe } from "../useDeviceMe";
-import { saveClock, saveGame } from "./api";
+import { saveClock, saveGame, type StepResult } from "./api";
 import { ProgressDots, SessionUnavailable, StartError } from "./SessionParts";
 import { checkSteps, missingCheckSteps, progressSteps } from "./steps";
 import { useSessionRun } from "./useSessionRun";
@@ -65,7 +65,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
       setFailedContext(context);
     }
   };
-  const timed = (metrics: Record<string, unknown>) => ({ metrics, startedAt: stepStartedAt.current, finishedAt: new Date() });
+  const timed = (metrics: StepResult["metrics"]): StepResult => ({ metrics, startedAt: stepStartedAt.current, finishedAt: new Date() });
 
   // Тест часов (8.1.2) — свой полноэкранный холст.
   if (step === "clock") {
@@ -115,7 +115,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <OrientationTest
           timeZone={timeZone}
           onDone={(metrics) => {
-            complete("orientation", (id) => saveGame("orientation", id, timed({ ...metrics })));
+            complete("orientation", (id) => saveGame("orientation", id, timed(metrics)));
             next();
           }}
         />
@@ -124,7 +124,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <RecallChoose
           set={set}
           onDone={(metrics) => {
-            complete("recall", (id) => saveGame("recall", id, timed({ ...metrics })));
+            complete("recall", (id) => saveGame("recall", id, timed(metrics)));
             next();
           }}
         />

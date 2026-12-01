@@ -5,7 +5,7 @@ import { isLanguage } from "@/i18n";
 import { playPhrase } from "@/lib/voice";
 import { cn } from "@/ui/cn";
 
-import { useGameClock } from "../games/useGameClock";
+import { useStopwatch } from "./useStopwatch";
 import { BigButton } from "../ui/BigButton";
 import { MEMORIZE_MS, RECALL_PICK, recallGrid, recallMetrics, type RecallSet } from "./recall";
 
@@ -38,7 +38,7 @@ export function RecallChoose({ set, onDone }: { set: RecallSet; onDone: (metrics
   const { t } = useTranslation();
   const grid = useMemo(() => recallGrid(set), [set]);
   const [selected, setSelected] = useState<string[]>([]);
-  const clock = useGameClock();
+  const clock = useStopwatch();
   const toggle = (emoji: string) =>
     setSelected((current) =>
       current.includes(emoji) ? current.filter((e) => e !== emoji) : current.length < RECALL_PICK ? [...current, emoji] : current,

@@ -1,3 +1,6 @@
+import { averageInterval, durationWithinLimits } from "./metricLimits";
+import type { Metrics } from "./types";
+
 /**
  * «Повтори порядок» (ТЗ 8.4.1): чистая логика. Длина 2 → успех +1; ошибка → ещё попытка той же длины;
  * две ошибки на одной длине → конец; максимум 9.
@@ -5,6 +8,7 @@
 export const START_LENGTH = 2;
 export const MAX_LENGTH = 9;
 export const TILES = 9;
+const DOUBLE_TAP_MS = 300;
 
 export interface SequenceState {
   length: number;
@@ -15,12 +19,14 @@ export interface SequenceState {
   span: number; // максимальная верно повторённая длина
   errors: number;
   intervals: number[]; // мс между тапами внутри попытки
+  firstTapIntervals: number[]; // мс от окончания показа до первого тапа
+  readyAt: number;
   lastTapAt: number | null;
 }
 
 export type SequenceAction =
   | { type: "show"; target: number[] } // показать новую цепочку текущей длины
-  | { type: "ready" } // показ закончился — ждём тапы
+  | { type: "ready"; at: number } // показ закончился — ждём тапы
   | { type: "tap"; tile: number; at: number; nextSame?: number[]; nextLonger?: number[] };
 
 export function initialSequence(target: number[] = []): SequenceState {
@@ -33,6 +39,8 @@ export function initialSequence(target: number[] = []): SequenceState {
     span: 0,
     errors: 0,
     intervals: [],
+    firstTapIntervals: [],
+    readyAt: 0,
     lastTapAt: null,
   };
 }
@@ -43,25 +51,30 @@ export function sequenceReducer(state: SequenceState, action: SequenceAction): S
     case "show":
       return { ...state, target: action.target.slice(0, state.length), input: [], phase: "show", lastTapAt: null };
     case "ready":
-      return state.phase === "show" ? { ...state, phase: "input" } : state;
+      return state.phase === "show" && state.target.length === state.length
+        ? { ...state, phase: "input", readyAt: action.at, lastTapAt: null }
+        : state;
     case "tap": {
       if (state.phase !== "input") return state;
-      const intervals = state.lastTapAt == null ? state.intervals : [...state.intervals, action.at - state.lastTapAt];
+      if (state.lastTapAt != null && state.input.at(-1) === action.tile && action.at - state.lastTapAt < DOUBLE_TAP_MS) return state;
+      const timing = state.lastTapAt == null
+        ? { firstTapIntervals: [...state.firstTapIntervals, action.at - state.readyAt] }
+        : { intervals: [...state.intervals, action.at - state.lastTapAt] };
       const input = [...state.input, action.tile];
       const position = input.length - 1;
       if (state.target[position] !== action.tile) {
         // Ошибка: вторая на этой длине — конец, иначе ещё попытка той же длины.
         const errors = state.errors + 1;
-        if (state.attempt === 2) return { ...state, input, intervals, errors, phase: "done", lastTapAt: action.at };
+        if (state.attempt === 2) return { ...state, ...timing, input, errors, phase: "done", lastTapAt: action.at };
         const target = (action.nextSame ?? []).slice(0, state.length);
-        return { ...state, input: [], intervals, errors, attempt: 2, phase: "show", target, lastTapAt: null };
+        return { ...state, ...timing, input: [], errors, attempt: 2, phase: "show", target, lastTapAt: null };
       }
-      if (input.length < state.target.length) return { ...state, input, intervals, lastTapAt: action.at };
+      if (input.length < state.target.length) return { ...state, ...timing, input, lastTapAt: action.at };
       // Цепочка повторена верно.
       const span = Math.max(state.span, state.length);
-      if (state.length >= MAX_LENGTH) return { ...state, input, intervals, span, phase: "done", lastTapAt: action.at };
+      if (state.length >= MAX_LENGTH) return { ...state, ...timing, input, span, phase: "done", lastTapAt: action.at };
       const target = (action.nextLonger ?? []).slice(0, state.length + 1);
-      return { ...state, input: [], intervals, span, length: state.length + 1, attempt: 1, phase: "show", target, lastTapAt: null };
+      return { ...state, ...timing, input: [], span, length: state.length + 1, attempt: 1, phase: "show", target, lastTapAt: action.at };
     }
   }
 }
@@ -76,12 +89,13 @@ export function randomTarget(length: number, random: () => number = Math.random)
   return out;
 }
 
-export function sequenceMetrics(state: SequenceState, durationMs: number) {
-  const mean = state.intervals.length ? state.intervals.reduce((a, b) => a + b, 0) / state.intervals.length : 1;
+export function sequenceMetrics(state: SequenceState, durationMs: number): Metrics["sequence"] {
+  // Если обе попытки закончились первым тапом, схема всё равно требует положительный интервал.
+  const intervals = state.intervals.length ? state.intervals : state.firstTapIntervals;
   return {
     span: state.span,
     errors: state.errors,
-    mean_inter_tap_ms: Math.max(1, Math.round(mean * 10) / 10),
-    duration_ms: Math.max(1, Math.round(durationMs)),
+    mean_inter_tap_ms: averageInterval(intervals),
+    duration_ms: durationWithinLimits(durationMs),
   };
 }

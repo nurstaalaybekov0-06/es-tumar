@@ -5,10 +5,14 @@
 import { api, type Schemas } from "@/api/client";
 import type { ClockInput } from "@/features/clock/types";
 
-import type { GameResult } from "../games/types";
-
 type GameBody = Schemas["SequenceAttempt"] | Schemas["PairsAttempt"] | Schemas["TrailAttempt"] | Schemas["RecallAttempt"] | Schemas["OrientationAttempt"];
 export type ResultGame = GameBody["game"];
+/** Результат шага: дневные игры (3.6), вспоминание и ориентация (3.7). */
+export interface StepResult {
+  metrics: GameBody["metrics"];
+  startedAt: Date;
+  finishedAt: Date;
+}
 
 export async function startSession(body: { kind: "daily" | "screening"; context: Schemas["SessionContext"]; assisted: boolean }): Promise<string> {
   const { data, error } = await api.POST("/api/device/sessions", { body: { ...body, client_ts: new Date().toISOString() } });
@@ -24,8 +28,8 @@ export async function finishSession(sessionId: string, steps: Record<string, "do
   if (error) throw new Error("session-finish");
 }
 
-export async function saveGame(game: ResultGame, sessionId: string, result: GameResult): Promise<void> {
-  // Метрики собирают игры 3.6/3.7 по схеме бэкенда; дискриминант `game` сводит тело к нужному варианту.
+export async function saveGame(game: ResultGame, sessionId: string, result: StepResult): Promise<void> {
+  // Метрики собраны по схеме бэкенда; пара `game` + `metrics` задаёт вариант тела.
   const body = {
     game,
     session_id: sessionId,
