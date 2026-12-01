@@ -1,9 +1,9 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router";
 
 import { buttonClass, type ButtonStyleProps } from "./buttonClass";
 
-type ButtonProps = ButtonStyleProps & ButtonHTMLAttributes<HTMLButtonElement> & { children: ReactNode };
+type ButtonProps = ButtonStyleProps & ComponentPropsWithRef<"button"> & { children: ReactNode };
 
 export function Button({ variant, size, block, className, type = "button", ...rest }: ButtonProps) {
   return <button type={type} className={buttonClass({ variant, size, block, className })} {...rest} />;

@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
-import { api } from "@/api/client";
+import { api, type Schemas } from "@/api/client";
 import { Button } from "@/ui/Button";
 import { Checkbox } from "@/ui/Checkbox";
 import { Field } from "@/ui/Field";
@@ -14,13 +14,14 @@ import { AboutFields, PersonFields } from "./ProfileFields";
 import { EMPTY_PROFILE, profilePayload, validateProfile, type ProfileErrors, type ProfileForm } from "./profileForm";
 import { SupportLevelPicker } from "./SupportLevelPicker";
 import type { SupportLevel } from "./supportLevels";
+import { recipientKey } from "./useRecipient";
 
 const STEPS = ["about", "person", "support", "consent", "phone", "questionnaire", "setup"] as const;
 type Step = (typeof STEPS)[number];
 
 /**
  * `/family/new` — мастер «Добавить близкого» (ТЗ 6.1, шаги 1–7). Близкий создаётся на шаге согласия;
- * телефон, опросник и быстрая настройка — после, их можно отложить.
+ * телефон, опросник и быстрая настройка — после.
  */
 export function WizardPage() {
   const { t } = useTranslation();
@@ -30,57 +31,72 @@ export function WizardPage() {
   const [form, setForm] = useState<ProfileForm>(EMPTY_PROFILE);
   const [relation, setRelation] = useState("");
   const [support, setSupport] = useState<SupportLevel | null>(null);
-  const [supportError, setSupportError] = useState<string | null>(null);
+  const [supportError, setSupportError] = useState(false);
   const [consent, setConsent] = useState(false);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [rid, setRid] = useState<string | null>(null);
+  const [phoneConnected, setPhoneConnected] = useState(false);
+  const onConnected = useCallback(() => setPhoneConnected(true), []);
+  const creationStarted = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const fields = useRef<HTMLFormElement>(null);
   const index = STEPS.indexOf(step);
-  const go = (to: number) => setStep(STEPS[Math.max(0, Math.min(STEPS.length - 1, to))] ?? "about");
+  function go(to: Step) {
+    setErrors({});
+    setSupportError(false);
+    setStep(to);
+  }
 
   useLayoutEffect(() => {
     heading.current?.focus();
   }, [step]);
 
+  useLayoutEffect(() => {
+    if (Object.keys(errors).length || supportError) {
+      fields.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+    }
+  }, [errors, supportError]);
+
   const create = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await api.POST("/api/recipients", {
-        body: { ...profilePayload(form), support_level: support ?? "supported", relation: relation.trim() || null, consent: true },
-      });
+    mutationFn: async (body: Schemas["RecipientCreate"]) => {
+      const { data, error } = await api.POST("/api/recipients", { body });
       if (error || !data) throw new Error("create");
       return data;
     },
-    onSuccess: async (data) => {
+    onSuccess: (data) => {
       setRid(data.id);
-      await queryClient.invalidateQueries({ queryKey: ["recipients"] });
+      queryClient.setQueryData(recipientKey(data.id), data);
+      void queryClient.invalidateQueries({ queryKey: ["recipients"] });
       setStep("phone");
     },
+    onError: () => { creationStarted.current = false; },
   });
 
   function next(event: FormEvent) {
     event.preventDefault();
     if (step === "about" || step === "person") {
       const found = validateProfile(form, step);
-      setErrors(found);
-      if (Object.keys(found).length) return;
+      if (Object.keys(found).length) {
+        setErrors(found);
+        return;
+      }
+      go(step === "about" ? "person" : "support");
+    } else if (step === "support") {
+      if (support) go("consent");
+      else if (supportError) fields.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+      else setSupportError(true);
+    } else if (step === "consent" && consent && support && !creationStarted.current) {
+      creationStarted.current = true;
+      create.mutate({ ...profilePayload(form), support_level: support, relation: relation.trim() || null, consent });
     }
-    if (step === "support" && !support) {
-      setSupportError(t("family.wizard.required"));
-      return;
-    }
-    if (step === "consent") {
-      if (consent && !create.isPending) create.mutate();
-      return;
-    }
-    go(index + 1);
   }
 
   const finish = () => navigate(rid ? `/family/${rid}` : "/family", { replace: true });
-  const created = rid !== null;
+  const previous = rid === null && index > 0 ? STEPS[index - 1] : undefined;
 
   return (
     <section aria-labelledby="wizard-title" className="max-w-3xl">
-      <p className="text-ink-muted">
+      <p id="wizard-progress" className="text-ink-muted">
         {t("family.wizard.title")} · {t("family.wizard.step", { n: index + 1, total: STEPS.length })}
       </p>
       <ol aria-hidden="true" className="mt-3 flex gap-1.5">
@@ -88,7 +104,7 @@ export function WizardPage() {
           <li key={s} className={`h-1.5 flex-1 rounded-full ${i <= index ? "bg-primary" : "bg-line"}`} />
         ))}
       </ol>
-      <h1 id="wizard-title" ref={heading} tabIndex={-1} className="mt-6 font-display text-2xl font-semibold sm:text-3xl">
+      <h1 id="wizard-title" aria-describedby="wizard-progress" ref={heading} tabIndex={-1} className="mt-6 font-display text-2xl font-semibold sm:text-3xl">
         {step === "questionnaire"
           ? t("family.wizard.questionnaireTitle")
           : step === "setup"
@@ -98,7 +114,7 @@ export function WizardPage() {
               : t(`family.wizard.steps.${step}`)}
       </h1>
 
-      <form noValidate onSubmit={next} className="mt-6 flex flex-col gap-8">
+      <form ref={fields} noValidate onSubmit={next} className="mt-6 flex flex-col gap-8">
         {step === "about" && (
           <>
             <AboutFields form={form} onChange={setForm} errors={errors} />
@@ -111,49 +127,57 @@ export function WizardPage() {
             value={support}
             onChange={(v) => {
               setSupport(v);
-              setSupportError(null);
+              setSupportError(false);
             }}
-            error={supportError}
+            error={supportError ? t("family.wizard.required") : undefined}
           />
         )}
         {step === "consent" && (
           <div className="flex flex-col gap-4">
-            <Checkbox label={t("family.wizard.consentText")} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            {!consent && <p className="text-sm text-ink-muted">{t("family.wizard.consentNeeded")}</p>}
+            <Checkbox
+              label={t("family.wizard.consentText")}
+              checked={consent}
+              required
+              disabled={create.isPending}
+              aria-describedby={consent ? undefined : "consent-needed"}
+              onChange={(e) => setConsent(e.target.checked)}
+            />
+            {!consent && <p id="consent-needed" className="text-sm text-ink-muted">{t("family.wizard.consentNeeded")}</p>}
             {create.isError && <ErrorState message={t("family.wizard.createError")} />}
           </div>
         )}
         {step === "phone" && rid && (
           <div className="flex flex-col gap-4">
             {support === "supervised" && <p className="text-ink-muted">{t("family.pairing.optional")}</p>}
-            <PairingPanel rid={rid} />
+            <PairingPanel rid={rid} onConnected={onConnected} />
           </div>
         )}
         {step === "questionnaire" && <p className="max-w-prose text-lg">{t("family.wizard.questionnaireText")}</p>}
         {step === "setup" && <p className="max-w-prose text-lg">{t("family.wizard.setupText")}</p>}
 
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
-          {!created && index > 0 && (
-            <Button variant="quiet" className="-mx-2" onClick={() => go(index - 1)}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center empty:hidden">
+          {previous && (
+            <Button variant="quiet" className="self-start" disabled={create.isPending} onClick={() => { create.reset(); go(previous); }}>
               {t("family.wizard.back")}
             </Button>
           )}
           {step === "phone" ? (
-            <>
-              <Button size="lg" onClick={() => setStep("questionnaire")} className="max-sm:w-full sm:ml-auto">
+            phoneConnected ? (
+              <Button size="lg" onClick={() => go("questionnaire")} className="max-sm:w-full sm:ml-auto">
                 {t("family.wizard.next")}
               </Button>
-              <Button variant="quiet" className="-mx-2" onClick={() => setStep("questionnaire")}>
+            ) : support === "supervised" ? (
+              <Button variant="quiet" className="self-start" onClick={() => go("questionnaire")}>
                 {t("family.wizard.later")}
               </Button>
-            </>
+            ) : null
           ) : step === "questionnaire" ? (
-            <Button size="lg" onClick={() => setStep("setup")} className="max-sm:w-full sm:ml-auto">
+            <Button size="lg" onClick={() => go("setup")} className="max-sm:w-full sm:ml-auto">
               {t("family.wizard.postpone")}
             </Button>
           ) : step === "setup" ? (
             <Button size="lg" onClick={finish} className="max-sm:w-full sm:ml-auto">
-              {t("family.wizard.finish")}
+              {t("family.wizard.skip")}
             </Button>
           ) : (
             <Button type="submit" size="lg" className="max-sm:w-full sm:ml-auto" disabled={(step === "consent" && !consent) || create.isPending}>
