@@ -1,12 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, type Schemas } from "@/api/client";
+import type { Schemas } from "@/api/client";
+import { outbox } from "@/lib/outbox";
 import { cn } from "@/ui/cn";
 
 import { ElderLanguageSwitch } from "./ElderLanguageSwitch";
 import { ElderLayout } from "./ElderLayout";
 import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
+import { NextReminderCard } from "./reminders/NextReminderCard";
+import { type ReminderEvent, todayQuery } from "./reminders/reminders";
 import { BigLink } from "./ui/BigButton";
 import { CallIcon, HomeIcon, PracticeIcon, WhoIcon } from "./ui/icons";
 import { Tile } from "./ui/Tile";
@@ -59,17 +63,19 @@ export function ElderHome() {
   useEffect(() => {
     if (sentHeartbeat.current) return;
     sentHeartbeat.current = true;
-    // При открытии — отметка «был в приложении» (ТЗ 8.9.2); геолокация — отдельной задачей.
-    void api.POST("/api/device/heartbeat", { body: { client_ts: new Date().toISOString() } }).catch(() => undefined);
+    // При открытии — отметка «был в приложении» (ТЗ 8.9.2); без сети в outbox остаётся только последняя.
+    void outbox().post({ kind: "heartbeat", body: { client_ts: new Date().toISOString() } }).catch(() => undefined);
   }, []);
+  const today = useQuery(todayQuery);
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <HomeScreen me={me.data} profileUpdatedAt={me.dataUpdatedAt} refreshProfile={me.refetch} />;
+  return <HomeScreen me={me.data} profileUpdatedAt={me.dataUpdatedAt} refreshProfile={me.refetch} reminders={today.data?.events} />;
 }
 
-export function HomeScreen({ me, profileUpdatedAt, refreshProfile }: {
+export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders }: {
   me: Me;
   profileUpdatedAt?: number;
   refreshProfile?: () => void;
+  reminders?: ReminderEvent[];
 }) {
   const { t, i18n } = useTranslation();
   const now = useNow();
@@ -106,6 +112,8 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile }: {
           <span className="text-elder font-normal">{t("elder.checkDueLead")}</span>
         </BigLink>
       )}
+
+      {reminders && <NextReminderCard events={reminders} now={now} zone={zone} />}
 
       {simple ? (
         <BigLink to="/app/call" size="large">

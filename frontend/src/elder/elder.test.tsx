@@ -61,7 +61,11 @@ beforeEach(async () => {
   localStorage.clear();
   await i18n.changeLanguage("ru");
   fetchMock.mockReset();
-  vi.stubGlobal("fetch", fetchMock);
+  // Наблюдатель напоминаний (4.4) опрашивает `/device/today` — отвечаем отдельно, не трогая очередь ответов теста.
+  vi.stubGlobal("fetch", (request: Request) =>
+    new URL(request.url).pathname === "/api/device/today"
+      ? Promise.resolve(json({ server_time: new Date().toISOString(), events: [] }))
+      : fetchMock(request));
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });

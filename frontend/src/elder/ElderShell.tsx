@@ -4,6 +4,8 @@ import { Outlet } from "react-router";
 
 import { setDeviceAuth } from "@/api/client";
 import { deviceToken } from "@/lib/deviceToken";
+import { outbox } from "@/lib/outbox";
+import { unlockTone } from "@/elder/games/tone";
 import { unlockAudio } from "@/lib/voice";
 
 /** Корень `/app/*`: токен устройства в запросах, 401 → стереть токен → `/app/pair`, звук — с первого касания. */
@@ -23,6 +25,8 @@ export function ElderShell() {
       setDeviceAuth(null);
     };
   }, [queryClient]);
+  // Outbox: повтор отложенных отправок при появлении сети и раз в минуту (ТЗ 5.4).
+  useEffect(() => outbox().start(), []);
   useEffect(() => {
     function detach() {
       window.removeEventListener("touchend", unlock, true);
@@ -31,6 +35,7 @@ export function ElderShell() {
     function unlock() {
       detach();
       unlockAudio();
+      unlockTone(); // мягкий сигнал напоминания (ТЗ 8.7.2)
     }
     window.addEventListener("touchend", unlock, { capture: true, passive: true });
     window.addEventListener("click", unlock, true);

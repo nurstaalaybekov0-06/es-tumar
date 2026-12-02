@@ -36,7 +36,7 @@ export async function playPhrase(key: string, text: string, lang: Language, { pr
   return request === playback && lang === "ru" && speakRussian(text);
 }
 
-function speakRussian(text: string): boolean {
+export function speakRussian(text: string): boolean {
   if (
     typeof window !== "undefined" &&
     window.speechSynthesis &&

@@ -1,9 +1,10 @@
 /**
  * Сессии и результаты с телефона пожилого (ТЗ 8.5, 10.6). Токен устройства подставляет `deviceAuthMiddleware`.
- * TODO(4.4): сохранять неподтверждённые отправки в outbox (ТЗ 5.4).
+ * Результаты игр без сети ждут в outbox (ТЗ 5.4) с исходным `client_ts`.
  */
 import { api, type Schemas } from "@/api/client";
 import type { ClockInput } from "@/features/clock/types";
+import { outbox } from "@/lib/outbox";
 
 type GameBody = Schemas["SequenceAttempt"] | Schemas["PairsAttempt"] | Schemas["TrailAttempt"] | Schemas["RecallAttempt"] | Schemas["OrientationAttempt"];
 export type ResultGame = GameBody["game"];
@@ -38,8 +39,8 @@ export async function saveGame(game: ResultGame, sessionId: string, result: Step
     client_ts: result.finishedAt.toISOString(),
     metrics: result.metrics,
   } as GameBody;
-  const { error } = await api.POST("/api/device/games", { body });
-  if (error) throw new Error("game-save");
+  // Без сети или при сбое сервера результат уходит в outbox; отказ сервера (4xx) — ошибка, как раньше.
+  if ((await outbox().post({ kind: "game", body })) === "drop") throw new Error("game-save");
 }
 
 /** Тест часов (8.1) в проверке. Оценка пожилому не показывается (ТЗ 5.3); без модели цифр сервер отвечает 503. */

@@ -6,6 +6,7 @@ import { deviceToken } from "@/lib/deviceToken";
 
 import { readElderLanguage } from "./deviceLanguage";
 import { ElderLayout } from "./ElderLayout";
+import { ReminderWatcher } from "./reminders/useReminderWatcher";
 import { BigButton } from "./ui/BigButton";
 import { useDeviceMe, useDeviceSession } from "./useDeviceMe";
 
@@ -59,5 +60,10 @@ export function RequireDevice() {
   if (!me.data.consent_given && !BEFORE_CONSENT.has(path)) {
     return <Navigate to="/app/consent" replace />;
   }
-  return <Outlet />;
+  return (
+    <>
+      <ReminderWatcher />
+      <Outlet />
+    </>
+  );
 }

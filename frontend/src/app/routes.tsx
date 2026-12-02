@@ -105,6 +105,8 @@ export const routes: RouteObject[] = [
               { path: "consent", lazy: () => import("@/elder/ConsentPage").then((m) => ({ Component: m.ConsentPage })) },
               { path: "practice", lazy: () => import("@/elder/session/PracticePage").then((m) => ({ Component: m.PracticePage })) },
               { path: "check", lazy: () => import("@/elder/session/CheckPage").then((m) => ({ Component: m.CheckPage })) },
+              { path: "reminder/:eventId", lazy: () => import("@/elder/reminders/ReminderPage").then((m) => ({ Component: m.ReminderPage })) },
+              { path: "today", lazy: () => import("@/elder/reminders/TodayPage").then((m) => ({ Component: m.TodayPage })) },
               { path: "*", lazy: () => import("@/elder/ElderSoon").then((m) => ({ Component: m.ElderSoon })) },
             ],
           },
