@@ -13,12 +13,15 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from app.errors import error_response
+from app.services.idcard import FOUND_NOTIFY_IP_LIMIT, FOUND_VIEW_LIMIT
 
 GUEST_CLOCK_SCORE = parse("30/hour")
 limiter = Limiter(key_func=get_remote_address, storage_uri="memory://", strategy="moving-window")
 
 
 DEVICE_PAIR = parse("5/10 minutes")  # ТЗ 4.3: 5 попыток привязки за 10 минут с одного IP
+FOUND_VIEW = parse(FOUND_VIEW_LIMIT)  # ТЗ 12: GET страницы нашедшего
+FOUND_NOTIFY = parse(FOUND_NOTIFY_IP_LIMIT)  # ТЗ 12: «Сообщить родным»
 
 
 def client_key(scope: Scope) -> str:
@@ -54,3 +57,11 @@ def guest_clock_rate_limit(scope: Scope) -> Response | None:
 
 def device_pair_rate_limit(scope: Scope) -> Response | None:
     return ip_rate_limit(scope, DEVICE_PAIR, "device_pair")
+
+
+def found_view_rate_limit(scope: Scope) -> Response | None:
+    return ip_rate_limit(scope, FOUND_VIEW, "found_view")
+
+
+def found_notify_rate_limit(scope: Scope) -> Response | None:
+    return ip_rate_limit(scope, FOUND_NOTIFY, "found_notify")

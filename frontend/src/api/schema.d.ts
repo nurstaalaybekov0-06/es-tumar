@@ -1025,6 +1025,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/id-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Id Card
+         * @description Действующая карточка (или null) и история сканирований всех карточек близкого.
+         */
+        get: operations["get_id_card_api_recipients__rid__id_card_get"];
+        put?: never;
+        /**
+         * Create Id Card
+         * @description Выпустить карточку; действующая отзывается — её QR перестаёт работать («Перевыпустить»).
+         */
+        post: operations["create_id_card_api_recipients__rid__id_card_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipients/{rid}/id-card.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Id Card Pdf
+         * @description PDF карточки (ТЗ 8.17.1): тексты на ky и ru.
+         *
+         *     `lang` — какой язык первым; по умолчанию — язык близкого.
+         */
+        get: operations["id_card_pdf_api_recipients__rid__id_card_pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/id-cards/{card_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Id Card
+         * @description Отозвать карточку: страница нашедшего по её QR отвечает «Карточка недействительна».
+         */
+        delete: operations["revoke_id_card_api_id_cards__card_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/found/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Found Page
+         * @description Данные страницы нашедшего. Открытие записывается в историю, Telegram не отправляется.
+         */
+        get: operations["found_page_api_public_found__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public/found/{token}/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Found Notify
+         * @description «Сообщить родным»: тревога `lost_found` (critical) и Telegram кругу; без координат тоже.
+         */
+        post: operations["found_notify_api_public_found__token__notify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/internal/tick": {
         parameters: {
             query?: never;
@@ -1717,6 +1823,59 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * FoundNotifyIn
+         * @description «Сообщить родным»: точка телефона нашедшего; без неё запрос тоже уходит.
+         */
+        FoundNotifyIn: {
+            /** Lat */
+            lat?: number | null;
+            /** Lng */
+            lng?: number | null;
+            /** Accuracy */
+            accuracy?: number | null;
+            /** Finder Phone */
+            finder_phone?: string | null;
+            /** Message */
+            message?: string | null;
+        };
+        /** FoundNotifyOut */
+        FoundNotifyOut: {
+            /**
+             * Received
+             * @default true
+             * @constant
+             */
+            received: true;
+        };
+        /**
+         * FoundOut
+         * @description Страница нашедшего: без фамилии, медицинских данных и фото; адрес — только если включила семья.
+         */
+        FoundOut: {
+            /** Shown Name */
+            shown_name: string;
+            /** Grammatical Gender */
+            grammatical_gender: ("f" | "m") | null;
+            /** Phones */
+            phones: components["schemas"]["FoundPhone"][];
+            /** Show Memory Line */
+            show_memory_line: boolean;
+            /** Address */
+            address: string | null;
+        };
+        /** FoundPhone */
+        FoundPhone: {
+            /** Name */
+            name: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "grandson" | "granddaughter" | "son" | "daughter" | "daughter_in_law" | "son_in_law" | "brother" | "sister" | "spouse" | "friend" | "neighbor" | "other";
+            /** Phone */
+            phone: string;
+        };
         /** GameOut */
         GameOut: {
             /**
@@ -1816,6 +1975,106 @@ export interface components {
             answers: {
                 [key: string]: "self" | "light_help" | "full_help" | "not_doing" | "never";
             };
+        };
+        /**
+         * IdCardIn
+         * @description Новая карточка; текущая при этом отзывается (старый QR перестаёт работать).
+         */
+        IdCardIn: {
+            /**
+             * Shown Name
+             * @description Только имя или как называет семья — без фамилии
+             */
+            shown_name: string;
+            /**
+             * Phone Relative Ids
+             * @description Родные с телефоном, 1–2
+             */
+            phone_relative_ids: string[];
+            /**
+             * Show Memory Line
+             * @default false
+             */
+            show_memory_line: boolean;
+            /**
+             * Show Address
+             * @default false
+             */
+            show_address: boolean;
+        };
+        /** IdCardOut */
+        IdCardOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Found Url */
+            found_url: string;
+            /** Shown Name */
+            shown_name: string;
+            /** Phone Relative Ids */
+            phone_relative_ids: string[];
+            /** Show Memory Line */
+            show_memory_line: boolean;
+            /** Show Address */
+            show_address: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Scanned At */
+            last_scanned_at: string | null;
+        };
+        /**
+         * IdCardScanOut
+         * @description `view` — страницу открыли; `notify` — нажали «Сообщить родным».
+         */
+        IdCardScanOut: {
+            /** Id */
+            id: number;
+            /**
+             * Card Id
+             * Format: uuid
+             */
+            card_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "view" | "notify";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Lat */
+            lat: number | null;
+            /** Lng */
+            lng: number | null;
+            /** Accuracy M */
+            accuracy_m: number | null;
+            /**
+             * Finder Phone
+             * @description Хранится 30 дней
+             */
+            finder_phone: string | null;
+            /**
+             * Message
+             * @description Хранится 30 дней
+             */
+            message: string | null;
+        };
+        /** IdCardState */
+        IdCardState: {
+            /** @description Действующая карточка или null */
+            card: components["schemas"]["IdCardOut"] | null;
+            /**
+             * Scans
+             * @description Сканирования всех карточек близкого, новые первыми
+             */
+            scans: components["schemas"]["IdCardScanOut"][];
         };
         /** IndexOut */
         IndexOut: {
@@ -5806,6 +6065,258 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocationOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_id_card_api_recipients__rid__id_card_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdCardState"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_id_card_api_recipients__rid__id_card_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdCardIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdCardOut"];
+                };
+            };
+            /** @description Родной не найден или без телефона */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    id_card_pdf_api_recipients__rid__id_card_pdf_get: {
+        parameters: {
+            query?: {
+                lang?: ("ru" | "ky") | null;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Лист A4 для печати */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Карточка не выпущена */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revoke_id_card_api_id_cards__card_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    found_page_api_public_found__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundOut"];
+                };
+            };
+            /** @description Карточка недействительна */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Больше 60 запросов в час с одного IP */
+            429: {
+                headers: {
+                    /** @description Секунды до освобождения квоты */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    found_notify_api_public_found__token__notify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundNotifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundNotifyOut"];
+                };
+            };
+            /** @description Карточка недействительна */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Больше 5 запросов в час с одного IP или 20 в сутки на карточку */
+            429: {
+                headers: {
+                    /** @description Секунды до освобождения квоты */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Ошибка API */

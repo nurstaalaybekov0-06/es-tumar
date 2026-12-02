@@ -34,6 +34,7 @@ from app.models import (
     SpeechTest,
     TelegramLinkToken,
 )
+from app.services.idcard import forget_finders
 from app.services.index.store import recompute_day, run_rules
 from app.services.observations.config import QUESTIONNAIRE_INTERVAL_DAYS
 from app.services.reminders import mark_missed, planned_times
@@ -367,7 +368,7 @@ async def _daily_job(
 
 
 async def cleanup(session: AsyncSession, now: datetime, stats: TickStats, storage: Storage | None) -> None:
-    """Шаг 6: старые точки и аудио, просроченные коды привязки и токены Telegram."""
+    """Шаг 6: старые точки и аудио, просроченные коды привязки и токены Telegram, данные нашедших."""
     newer_ping = aliased(LocationPing)
     # ТЗ 12: хранится последняя точка каждого подопечного.
     has_newer_ping = exists().where(
@@ -381,6 +382,7 @@ async def cleanup(session: AsyncSession, now: datetime, stats: TickStats, storag
     ):
         result = await session.execute(statement.execution_options(synchronize_session=False))
         stats.cleaned += result.rowcount or 0  # type: ignore[attr-defined]
+    stats.cleaned += await forget_finders(session, now)
     await session.commit()
     if storage is None:
         return
