@@ -138,6 +138,7 @@ class RecipientHeaderOut(BaseModel):
     id: uuid.UUID
     display_name: str
     full_name: str
+    timezone: str
     support_level: Literal["independent", "supported", "supervised"]
     role: Literal["owner", "member"]
     last_seen_at: datetime | None

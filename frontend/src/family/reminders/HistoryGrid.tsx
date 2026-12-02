@@ -5,14 +5,15 @@ import { TONE_CLASS, type Tone } from "@/family/recipient/levels";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 
-import { canConfirm, HISTORY_DAYS, useConfirmEvent, type ReminderEvent } from "./api";
+import { ApiFailure, canConfirm, HISTORY_DAYS, useConfirmEvent, type ReminderEvent } from "./api";
 import { calendarWeeks, countByStatus, dayKey, groupByDay, lastDays } from "./history";
+import { useReminderNow } from "./useReminderNow";
 
 type Status = ReminderEvent["status"];
 
-const STATUS_GLYPH: Record<Status, string> = { confirmed: "✓", missed: "!", skipped: "–", notified: "○", pending: "○" };
+const STATUS_GLYPH: Record<Status, string> = { confirmed: "✓", missed: "!", skipped: "–", notified: "●", pending: "○" };
 const STATUS_TONE: Record<Status, Tone> = { confirmed: "ok", missed: "notable", skipped: "neutral", notified: "neutral", pending: "neutral" };
-const LEGEND: readonly Status[] = ["confirmed", "missed", "skipped", "pending"];
+const LEGEND: readonly Status[] = ["confirmed", "missed", "skipped", "notified", "pending"];
 const MAX_MARKS = 6;
 
 function dayTone(events: readonly ReminderEvent[]): Tone | null {
@@ -32,7 +33,7 @@ function Mark({ status }: { status: Status }) {
 }
 
 /** История за 14 дней (ТЗ 6.1, `/reminders`): календарная сетка по местным дням близкого и отметки выбранного дня. */
-export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
+export function HistoryGrid({ events, timeZone, rid, now }: {
   events: readonly ReminderEvent[];
   timeZone: string;
   rid: string;
@@ -41,10 +42,12 @@ export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
   const { t, i18n } = useTranslation();
   const id = useId();
   const locale = i18n.language === "ky" ? "ky-KG" : "ru-RU";
-  const today = dayKey(now, timeZone);
+  const currentTime = useReminderNow(now);
+  const today = dayKey(new Date(currentTime), timeZone);
   const days = lastDays(today, HISTORY_DAYS);
   const byDay = groupByDay(events, timeZone);
-  const [selected, setSelected] = useState(today);
+  const [chosenDay, chooseDay] = useState<string | null>(null);
+  const selected = chosenDay && days.includes(chosenDay) ? chosenDay : today;
   const confirm = useConfirmEvent(rid);
   const longDate = new Intl.DateTimeFormat(locale, { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" });
   const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -92,7 +95,7 @@ export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
                       type="button"
                       aria-pressed={selected === key}
                       aria-label={`${dateOf(key)}${isToday ? `, ${t("family.reminders.history.today")}` : ""}: ${summary(list)}`}
-                      onClick={() => setSelected(key)}
+                      onClick={() => chooseDay(isToday ? null : key)}
                       className={cn(
                         "flex min-h-16 w-full flex-col items-center gap-1 rounded-md border-2 p-1 motion-safe:transition-colors motion-safe:duration-150",
                         tone ? TONE_CLASS[tone] : "bg-paper",
@@ -124,7 +127,7 @@ export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
           <ul className="divide-y divide-line">
             {selectedEvents.map((event) => {
               const at = time.format(new Date(event.scheduled_for));
-              const note = event.status === "confirmed"
+              const note = event.status === "confirmed" && event.confirmed_by
                 ? [t(event.confirmed_by === "family" ? "family.reminders.history.byFamily" : "family.reminders.history.byElder"), event.late && t("family.reminders.history.late")].filter(Boolean).join(", ")
                 : null;
               return (
@@ -139,13 +142,13 @@ export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
                       </span>
                     </span>
                   </span>
-                  {canConfirm(event, now.getTime()) && (
+                  {canConfirm(event, currentTime) && (
                     <Button
                       variant="secondary"
                       size="compact"
-                      disabled={confirm.isPending && confirm.variables === event.id}
+                      aria-disabled={confirm.isPending || undefined}
                       aria-label={t("family.reminders.history.confirmLabel", { time: at, title: event.title })}
-                      onClick={() => confirm.mutate(event.id)}
+                      onClick={() => { if (!confirm.isPending) confirm.mutate(event.id); }}
                     >
                       {t("family.reminders.history.confirm")}
                     </Button>
@@ -155,7 +158,11 @@ export function HistoryGrid({ events, timeZone, rid, now = new Date() }: {
             })}
           </ul>
         )}
-        {confirm.isError && <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">{t("family.reminders.history.confirmError")}</p>}
+        {confirm.isError && (
+          <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">
+            {t(confirm.error instanceof ApiFailure && confirm.error.code === "EVENT_NOT_DUE" ? "family.reminders.history.notDue" : "family.reminders.history.confirmError")}
+          </p>
+        )}
       </div>
     </section>
   );

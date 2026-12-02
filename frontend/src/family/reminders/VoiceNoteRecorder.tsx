@@ -10,13 +10,30 @@ import { Button } from "@/ui/Button";
  */
 export const VOICE_RECORD_MS = 19_500;
 const TICK_MS = 250;
+const VOICE_MAX_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"];
 
-type RecorderError = "unsupported" | "denied" | "failed";
+type RecorderError = "unsupported" | "denied" | "failed" | "tooLarge";
+type RecordingSession = {
+  media?: MediaStream;
+  recorder?: MediaRecorder;
+  limit?: number;
+  tick?: number;
+  onVisibilityChange?: () => void;
+};
 
-function pickMime(): string | undefined {
-  if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
-  return MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+function release(session: RecordingSession) {
+  window.clearTimeout(session.limit);
+  window.clearInterval(session.tick);
+  if (session.onVisibilityChange) document.removeEventListener("visibilitychange", session.onVisibilityChange);
+  session.media?.getTracks().forEach((track) => track.stop());
+  session.media = undefined;
+}
+
+function detach(recorder: MediaRecorder) {
+  recorder.ondataavailable = null;
+  recorder.onstop = null;
+  recorder.onerror = null;
 }
 
 function clock(ms: number): string {
@@ -25,126 +42,137 @@ function clock(ms: number): string {
 }
 
 /** Голосовое сообщение семьи (ТЗ 8.7.1): запись в браузере до 20 с, прослушивание, перезапись. */
-export function VoiceNoteRecorder({ recording, currentUrl, onChange, disabled, labelledBy }: {
+export function VoiceNoteRecorder({ recording, currentUrl, onChange, onBusyChange, disabled, labelledBy }: {
   recording: Blob | null;
   currentUrl: string | null;
   onChange: (blob: Blob | null) => void;
+  onBusyChange?: (busy: boolean) => void;
   disabled?: boolean;
   labelledBy?: string;
 }) {
   const { t } = useTranslation();
-  const [state, setState] = useState<"idle" | "starting" | "recording">("idle");
+  const [state, setState] = useState<"idle" | "starting" | "recording" | "stopping">("idle");
   const [error, setError] = useState<RecorderError | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const recorder = useRef<MediaRecorder | null>(null);
-  const stream = useRef<MediaStream | null>(null);
-  const timers = useRef<{ limit?: number; tick?: number }>({});
-  const mounted = useRef(true);
+  const session = useRef<RecordingSession | null>(null);
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
   });
   const preview = useBlobSrc(recording);
 
-  function release() {
-    window.clearTimeout(timers.current.limit);
-    window.clearInterval(timers.current.tick);
-    timers.current = {};
-    stream.current?.getTracks().forEach((track) => track.stop());
-    stream.current = null;
-  }
-
   useEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
-      const active = recorder.current;
-      if (active) {
-        active.ondataavailable = null;
-        active.onstop = null;
-        if (active.state !== "inactive") active.stop();
+      const current = session.current;
+      session.current = null;
+      if (!current) return;
+      const active = current.recorder;
+      if (active) detach(active);
+      try {
+        if (active && active.state !== "inactive") active.stop();
+      } catch {
+        // Освобождаем поток даже при сбое MediaRecorder.
+      } finally {
+        release(current);
       }
-      release();
     };
   }, []);
 
+  function finish(current: RecordingSession, result: Blob | RecorderError) {
+    if (session.current !== current) return;
+    if (current.recorder) detach(current.recorder);
+    release(current);
+    session.current = null;
+    setState("idle");
+    onBusyChange?.(false);
+    if (typeof result === "string") setError(result);
+    else onChangeRef.current(result);
+  }
+
   async function start() {
+    if (disabled || session.current) return;
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setError("unsupported");
       return;
     }
+    const current: RecordingSession = {};
+    session.current = current;
+    onBusyChange?.(true);
     setState("starting");
-    let media: MediaStream;
     try {
-      media = await navigator.mediaDevices.getUserMedia({ audio: true });
+      current.media = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (cause) {
-      if (!mounted.current) return;
-      setState("idle");
-      setError(cause instanceof DOMException && (cause.name === "NotAllowedError" || cause.name === "SecurityError") ? "denied" : "failed");
+      finish(current, cause instanceof DOMException && (cause.name === "NotAllowedError" || cause.name === "SecurityError") ? "denied" : "failed");
       return;
     }
-    if (!mounted.current) {
-      media.getTracks().forEach((track) => track.stop());
+    if (session.current !== current) {
+      release(current);
       return;
     }
-    stream.current = media;
-    const chunks: Blob[] = [];
-    let next: MediaRecorder;
     try {
-      const mimeType = pickMime();
-      next = new MediaRecorder(media, mimeType ? { mimeType } : undefined);
+      const mimeType = typeof MediaRecorder.isTypeSupported === "function"
+        ? MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type))
+        : undefined;
+      const next = new MediaRecorder(current.media, mimeType ? { mimeType } : undefined);
+      current.recorder = next;
+      const chunks: Blob[] = [];
+      next.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      next.onerror = () => finish(current, "failed");
+      next.onstop = () => {
+        const type = chunks.find((chunk) => chunk.type)?.type || next.mimeType || mimeType || "";
+        const baseType = type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+        if (chunks.length === 0 || !MIME_TYPES.includes(baseType)) {
+          finish(current, "failed");
+          return;
+        }
+        const blob = new Blob(chunks, { type });
+        finish(current, blob.size > VOICE_MAX_BYTES ? "tooLarge" : blob);
+      };
+      next.start();
     } catch {
-      release();
-      setState("idle");
-      setError("failed");
+      finish(current, "failed");
       return;
     }
-    next.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-    next.onstop = () => {
-      release();
-      recorder.current = null;
-      setState("idle");
-      const type = next.mimeType || chunks[0]?.type;
-      if (chunks.length === 0) {
-        setError("failed");
-        return;
-      }
-      onChangeRef.current(new Blob(chunks, { type: type || "audio/webm" }));
-    };
-    recorder.current = next;
-    next.start();
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     setElapsed(0);
     setState("recording");
-    timers.current.tick = window.setInterval(() => setElapsed(Date.now() - startedAt), TICK_MS);
-    timers.current.limit = window.setTimeout(stop, VOICE_RECORD_MS);
+    current.tick = window.setInterval(() => setElapsed(performance.now() - startedAt), TICK_MS);
+    current.limit = window.setTimeout(stop, VOICE_RECORD_MS);
+    current.onVisibilityChange = () => { if (document.hidden) stop(); };
+    document.addEventListener("visibilitychange", current.onVisibilityChange);
   }
 
   function stop() {
-    window.clearTimeout(timers.current.limit);
-    window.clearInterval(timers.current.tick);
-    const active = recorder.current;
-    if (active && active.state !== "inactive") active.stop();
+    const current = session.current;
+    const active = current?.recorder;
+    if (!current || !active || active.state === "inactive") return;
+    setState("stopping");
+    try {
+      active.stop();
+    } catch {
+      finish(current, "failed");
+    } finally {
+      release(current);
+    }
   }
 
   const busy = state !== "idle";
   return (
     <div className="flex flex-col gap-3" role="group" aria-labelledby={labelledBy}>
       <p className="text-sm text-ink-muted">{t("family.reminders.recorder.hint")}</p>
-      {state === "recording" ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="status" className="flex items-center gap-2 font-semibold">
-            <span aria-hidden="true" className="size-3 rounded-full bg-danger motion-safe:animate-pulse" />
-            {t("family.reminders.recorder.recording", { elapsed: clock(elapsed) })}
-          </p>
-          <Button variant="secondary" size="compact" onClick={stop}>
-            {t("family.reminders.recorder.stop")}
-          </Button>
-        </div>
-      ) : (
+      <p role="status" className={state === "recording" ? "flex items-center gap-2 font-semibold" : "sr-only"}>
+        {state === "recording" && (
+          <>
+            <span className="sr-only">{t("family.reminders.recorder.started")}</span>
+            <span aria-hidden="true" className="size-3 rounded-full bg-primary motion-safe:animate-pulse" />
+            <span aria-hidden="true">{t("family.reminders.recorder.recording", { elapsed: clock(elapsed) })}</span>
+          </>
+        )}
+      </p>
+      {!busy && (
         <>
           {recording ? (
             <div className="flex flex-col gap-2">
@@ -157,18 +185,24 @@ export function VoiceNoteRecorder({ recording, currentUrl, onChange, disabled, l
               <audio controls src={currentUrl} preload="none" className="w-full max-w-md" />
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="compact" disabled={disabled || busy} onClick={() => void start()}>
-              {t(recording || currentUrl ? "family.reminders.recorder.rerecord" : "family.reminders.recorder.record")}
-            </Button>
-            {recording && (
-              <Button variant="quiet" disabled={disabled || busy} onClick={() => onChange(null)}>
-                {t("family.reminders.recorder.discard")}
-              </Button>
-            )}
-          </div>
         </>
       )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          size="compact"
+          disabled={disabled}
+          aria-disabled={state === "starting" || state === "stopping" || undefined}
+          onClick={state === "recording" ? stop : () => void start()}
+        >
+          {t(state === "recording" || state === "stopping" ? "family.reminders.recorder.stop" : recording || currentUrl ? "family.reminders.recorder.rerecord" : "family.reminders.recorder.record")}
+        </Button>
+        {!busy && recording && (
+          <Button variant="quiet" disabled={disabled} onClick={() => onChange(null)}>
+            {t("family.reminders.recorder.discard")}
+          </Button>
+        )}
+      </div>
       {error && <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">{t(`family.reminders.recorder.${error}`)}</p>}
     </div>
   );

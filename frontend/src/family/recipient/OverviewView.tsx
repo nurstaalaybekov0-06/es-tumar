@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -8,7 +8,9 @@ import { formatAgo } from "@/lib/time";
 import { Button, ButtonLink } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 
-import { canConfirm, useConfirmEvent } from "../reminders/api";
+import { ApiFailure, canConfirm, useConfirmEvent } from "../reminders/api";
+import { dayKey } from "../reminders/history";
+import { useReminderNow } from "../reminders/useReminderNow";
 import { JournalQuickAdd } from "../observations/JournalQuickAdd";
 import { AlertRow } from "./AlertRow";
 import { clockTone, domainTone, indexTone, signalTone, TONE_CLASS } from "./levels";
@@ -341,32 +343,43 @@ function ObservationsCard({ data, rid }: { data: Overview; rid: string }) {
 function MedicationCard({ data, rid }: { data: Overview; rid: string }) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirmEvent(rid);
-  const time = new Intl.DateTimeFormat(i18n.language === "ky" ? "ky-KG" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
+  const queryClient = useQueryClient();
+  const now = useReminderNow();
+  const timeZone = data.recipient.timezone;
+  const today = dayKey(new Date(now), timeZone);
+  const previousDay = useRef(today);
+  useEffect(() => {
+    if (previousDay.current === today) return;
+    previousDay.current = today;
+    void queryClient.invalidateQueries({ queryKey: overviewKey(rid) });
+  }, [queryClient, rid, today]);
+  const time = new Intl.DateTimeFormat(i18n.language === "ky" ? "ky-KG" : "ru-RU", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const pct = (v: number | null) => (v == null ? t("family.overview.noData") : `${v}%`);
   const meds = data.medication;
+  const events = meds.today.filter((event) => dayKey(new Date(event.scheduled_for), timeZone) === today);
   return (
     <Card title={t("family.overview.medsTitle")} titleId="meds-title">
-      {meds.today.length === 0 ? (
+      {events.length === 0 ? (
         <p className="text-ink-muted">{t("family.overview.medsNone")}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-line">
-          {meds.today.map((e) => {
+          {events.map((e) => {
             const at = time.format(new Date(e.scheduled_for));
             return (
               <li key={e.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-1.5">
                 <span className="min-w-0 wrap-anywhere">
                   {at} — {e.title}
-                  <span className={cn("ms-2 font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
+                  <span role="status" className={cn("ms-2 font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
                     {t(`family.overview.medStatus.${e.status}`)}
                   </span>
                 </span>
-                {canConfirm(e) && (
+                {canConfirm(e, now) && (
                   <Button
                     variant="secondary"
                     size="compact"
-                    disabled={confirm.isPending && confirm.variables === e.id}
+                    aria-disabled={confirm.isPending || undefined}
                     aria-label={t("family.overview.medsConfirmLabel", { time: at, title: e.title })}
-                    onClick={() => confirm.mutate(e.id)}
+                    onClick={() => { if (!confirm.isPending) confirm.mutate(e.id); }}
                   >
                     {t("family.overview.medsConfirm")}
                   </Button>
@@ -376,7 +389,11 @@ function MedicationCard({ data, rid }: { data: Overview; rid: string }) {
           })}
         </ul>
       )}
-      {confirm.isError && <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">{t("family.overview.medsConfirmError")}</p>}
+      {confirm.isError && (
+        <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">
+          {t(confirm.error instanceof ApiFailure && confirm.error.code === "EVENT_NOT_DUE" ? "family.reminders.history.notDue" : "family.overview.medsConfirmError")}
+        </p>
+      )}
       <p className="text-sm text-ink-muted">{t("family.overview.adherence", { week: pct(meds.adherence_7d), month: pct(meds.adherence_30d) })}</p>
       <Link to={`/family/${rid}/reminders`} className="w-fit rounded-sm font-semibold text-lake underline underline-offset-4 hover:text-ink">
         {t("family.overview.medsAll")}

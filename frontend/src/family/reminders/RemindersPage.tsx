@@ -1,43 +1,44 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
 import { useRecipient } from "@/family/recipient/useRecipient";
-import { overviewKey } from "@/family/recipient/useRecipientData";
 import { KIND_ICONS } from "@/lib/reminderKinds";
 import { Button } from "@/ui/Button";
 import { ConfirmAction } from "@/ui/ConfirmAction";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/states";
 
-import { deleteReminder, patchReminder, reminderEventsKey, reminderEventsQuery, remindersKey, remindersQuery, type Reminder } from "./api";
+import { deleteReminder, patchReminder, refreshAfterReminderChange, reminderEventsQuery, remindersQuery, type Reminder } from "./api";
 import { ALL_DAYS } from "./form";
 import { HistoryGrid } from "./HistoryGrid";
 import { ReminderForm } from "./ReminderForm";
 
-const DEFAULT_ZONE = "Asia/Bishkek"; // ТЗ 8.7.3: пояс по умолчанию
-
 /** `/family/:rid/reminders` (ТЗ 6.1, 8.7): список, форма, история за 14 дней, соблюдение режима. */
 export function RemindersPage() {
-  const { t } = useTranslation();
   const { rid = "" } = useParams();
+  return <RecipientReminders key={rid} rid={rid} />;
+}
+
+function RecipientReminders({ rid }: { rid: string }) {
+  const { t } = useTranslation();
   const recipient = useRecipient(rid);
   const reminders = useQuery(remindersQuery(rid));
   const events = useQuery(reminderEventsQuery(rid));
   const [editing, setEditing] = useState<Reminder | "new" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const timeZone = recipient.data?.timezone ?? DEFAULT_ZONE;
+  const returnFocus = useRef<Reminder | "new" | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (editing || !returnFocus.current) return;
-    returnFocus.current = false;
-    addButton.current?.focus();
+    const target = returnFocus.current === "new" ? null : document.getElementById(`edit-reminder-${returnFocus.current.id}`);
+    returnFocus.current = null;
+    (target ?? addButton.current)?.focus();
   }, [editing]);
 
   function close(message: string | null) {
-    returnFocus.current = true;
+    returnFocus.current = editing;
     setNotice(message);
     setEditing(null);
   }
@@ -57,24 +58,28 @@ export function RemindersPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold">{t("family.reminders.title")}</h1>
-        {!editing && reminders.isSuccess && (
+        {!editing && recipient.data && reminders.data && (
           <Button ref={addButton} onClick={() => open("new")}>+ {t("family.reminders.add")}</Button>
         )}
       </div>
       <p role="status" className={notice ? "rounded-md bg-primary-soft px-3 py-2 font-semibold text-primary" : "sr-only"}>{notice}</p>
 
-      {editing ? (
+      {!recipient.data ? (
+        recipient.isError
+          ? <ErrorState message={t("family.reminders.loadError")} actions={<Button onClick={() => void recipient.refetch()}>{t("common.retry")}</Button>} />
+          : <LoadingState text={t("common.loading")} nested />
+      ) : editing ? (
         <ReminderForm
           key={editing === "new" ? "new" : editing.id}
           rid={rid}
           reminder={editing === "new" ? null : editing}
-          timeZone={timeZone}
+          timeZone={recipient.data.timezone}
           onDone={() => close(t("family.reminders.saved"))}
           onCancel={() => close(null)}
         />
       ) : (
         <>
-          {events.isSuccess && (
+          {events.data && (
             <section aria-labelledby="adherence-title" className="rounded-md border border-line bg-paper p-4 sm:p-5">
               <h2 id="adherence-title" className="text-lg font-semibold">{t("family.reminders.adherenceTitle")}</h2>
               <p className="mt-1 text-lg">{t("family.reminders.adherenceText", { week: pct(events.data.adherence_7d), month: pct(events.data.adherence_30d) })}</p>
@@ -84,7 +89,7 @@ export function RemindersPage() {
 
           {reminders.isPending ? (
             <LoadingState text={t("common.loading")} nested />
-          ) : reminders.isError ? (
+          ) : !reminders.data ? (
             <ErrorState message={t("family.reminders.loadError")} actions={<Button onClick={() => void reminders.refetch()}>{t("common.retry")}</Button>} />
           ) : reminders.data.length === 0 ? (
             <EmptyState text={t("family.reminders.empty")} />
@@ -98,12 +103,12 @@ export function RemindersPage() {
             </ul>
           )}
 
-          {events.isPending || recipient.isPending ? (
+          {events.isPending ? (
             <LoadingState text={t("common.loading")} nested />
-          ) : events.isError ? (
+          ) : !events.data ? (
             <ErrorState message={t("family.reminders.loadError")} actions={<Button onClick={() => void events.refetch()}>{t("common.retry")}</Button>} />
           ) : (
-            <HistoryGrid events={events.data.events} timeZone={timeZone} rid={rid} />
+            <HistoryGrid events={events.data.events} timeZone={recipient.data.timezone} rid={rid} />
           )}
         </>
       )}
@@ -115,25 +120,15 @@ function ReminderCard({ reminder, rid, onEdit, onDeleted }: { reminder: Reminder
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: remindersKey(rid) }),
-      queryClient.invalidateQueries({ queryKey: reminderEventsKey(rid) }),
-      queryClient.invalidateQueries({ queryKey: overviewKey(rid) }),
-    ]);
   const toggle = useMutation({
     mutationFn: () => patchReminder(reminder.id, { active: !reminder.active }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData<Reminder[]>(remindersKey(rid), (list) => list?.map((r) => (r.id === saved.id ? saved : r)));
-      return refresh();
-    },
+    onSuccess: (saved) => refreshAfterReminderChange(queryClient, rid, saved),
   });
   const remove = useMutation({
     mutationFn: () => deleteReminder(reminder.id),
-    onSuccess: async () => {
-      queryClient.setQueryData<Reminder[]>(remindersKey(rid), (list) => list?.filter((r) => r.id !== reminder.id));
+    onSuccess: () => {
       onDeleted();
-      await refresh();
+      return refreshAfterReminderChange(queryClient, rid, { deletedId: reminder.id });
     },
   });
   const days = reminder.days_of_week.length === ALL_DAYS.length
@@ -183,7 +178,7 @@ function ReminderCard({ reminder, rid, onEdit, onDeleted }: { reminder: Reminder
         </div>
       )}
       <div className="mt-auto flex flex-wrap items-start gap-2 pt-2">
-        <Button variant="neutral" size="compact" onClick={onEdit} disabled={busy}>{t("family.reminders.edit")}</Button>
+        <Button id={`edit-reminder-${reminder.id}`} variant="neutral" size="compact" onClick={onEdit} disabled={busy}>{t("family.reminders.edit")}</Button>
         <Button variant="neutral" size="compact" onClick={() => toggle.mutate()} disabled={busy}>
           {t(reminder.active ? "family.reminders.pause" : "family.reminders.resume")}
         </Button>

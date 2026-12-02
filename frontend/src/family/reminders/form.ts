@@ -41,12 +41,12 @@ export interface ReminderFormState {
 
 export type TimeError = "invalid" | "duplicate" | "tooMany" | "required";
 export interface FormErrors {
-  title?: "required" | "tooLong";
-  doseNote?: "tooLong";
+  title?: "required" | "tooLong" | "invalid";
+  doseNote?: "tooLong" | "invalid";
   times?: TimeError;
-  days?: "required";
+  days?: "required" | "invalid";
   escalateAfter?: "range";
-  drugs?: "nameRequired" | "tooLong" | "tooMany";
+  drugs?: "nameRequired" | "tooLong" | "tooMany" | "invalid";
 }
 
 let drugSeq = 0;
@@ -120,6 +120,8 @@ export function addTime(times: readonly string[], raw: string): { times: string[
 
 /** Время из чипов плюс набранное, но не добавленное (если оно корректно). */
 export function effectiveTimes(state: ReminderFormState): { times: string[]; error?: TimeError } {
+  if (state.times.length > MAX_TIMES) return { times: [], error: "tooMany" };
+  if (state.times.some((time) => parseTime(time) !== time)) return { times: [], error: "invalid" };
   if (!state.timeDraft.trim()) return state.times.length ? { times: [...state.times] } : { times: [], error: "required" };
   const added = addTime(state.times, state.timeDraft);
   // Повтор уже добавленного времени не ошибка при сохранении: человек просто не стёр поле.
@@ -137,21 +139,30 @@ function filledDrugs(state: ReminderFormState): DrugRow[] {
   return state.drugs.filter((d) => d.name.trim() || d.dose.trim());
 }
 
+export function textError(value: string, max: number): "invalid" | "tooLong" | undefined {
+  if (value.includes("\0")) return "invalid"; // DatabaseText
+  if ([...value.trim()].length > max) return "tooLong";
+}
+
 export function validate(state: ReminderFormState): FormErrors {
   const errors: FormErrors = {};
-  const title = state.title.trim();
-  if (!title) errors.title = "required";
-  else if (title.length > TITLE_MAX) errors.title = "tooLong";
-  if (state.doseNote.trim().length > DOSE_NOTE_MAX) errors.doseNote = "tooLong";
+  const title = state.title.trim() ? textError(state.title, TITLE_MAX) : "required";
+  if (title) errors.title = title;
+  const note = textError(state.doseNote, DOSE_NOTE_MAX);
+  if (note) errors.doseNote = note;
   const times = effectiveTimes(state);
   if (times.error) errors.times = times.error;
   if (state.days.length === 0) errors.days = "required";
+  else if (state.days.length > ALL_DAYS.length || state.days.some((day) => !ALL_DAYS.some((valid) => valid === day))) errors.days = "invalid";
   if (state.requiresConfirmation && escalateValue(state) == null) errors.escalateAfter = "range";
   if (state.kind === "medication") {
     const drugs = filledDrugs(state);
     if (drugs.length > MAX_DRUGS) errors.drugs = "tooMany";
     else if (drugs.some((d) => !d.name.trim())) errors.drugs = "nameRequired";
-    else if (drugs.some((d) => d.name.trim().length > DRUG_NAME_MAX || d.dose.trim().length > DRUG_DOSE_MAX)) errors.drugs = "tooLong";
+    else {
+      const invalidDrug = drugs.map((d) => textError(d.name, DRUG_NAME_MAX) ?? textError(d.dose, DRUG_DOSE_MAX)).find(Boolean);
+      if (invalidDrug) errors.drugs = invalidDrug;
+    }
   }
   return errors;
 }
@@ -160,7 +171,7 @@ export function hasErrors(errors: FormErrors): boolean {
   return Object.keys(errors).length > 0;
 }
 
-/** Тело для POST и PATCH: все поля целиком; сервер сам поймёт, менялось ли расписание. */
+/** Создание напоминания. */
 export function toBody(state: ReminderFormState): CreateBody & { requires_confirmation: boolean } {
   const doseNote = state.doseNote.trim();
   return {
@@ -176,5 +187,21 @@ export function toBody(state: ReminderFormState): CreateBody & { requires_confir
     requires_confirmation: state.requiresConfirmation,
     escalate_after_min: escalateValue(state) ?? ESCALATE_DEFAULT,
     active: state.active,
+  };
+}
+
+/** PATCH содержит только изменения в форме. Пауза и правки расписания из другого окна сохраняются. */
+export function toPatch(body: ReturnType<typeof toBody>, original: ReturnType<typeof toBody>): Schemas["ReminderPatch"] {
+  const kindChanged = body.kind !== original.kind;
+  return {
+    ...(kindChanged ? { kind: body.kind } : {}),
+    ...(body.title !== original.title ? { title: body.title } : {}),
+    ...(body.dose_note !== original.dose_note ? { dose_note: body.dose_note } : {}),
+    ...(kindChanged || JSON.stringify(body.drugs) !== JSON.stringify(original.drugs)
+      ? { drugs: body.drugs } : {}),
+    ...(JSON.stringify(body.times) !== JSON.stringify(original.times) ? { times: body.times } : {}),
+    ...(JSON.stringify(body.days_of_week) !== JSON.stringify(original.days_of_week) ? { days_of_week: body.days_of_week } : {}),
+    ...(body.requires_confirmation !== original.requires_confirmation ? { requires_confirmation: body.requires_confirmation } : {}),
+    ...(body.escalate_after_min !== original.escalate_after_min ? { escalate_after_min: body.escalate_after_min } : {}),
   };
 }

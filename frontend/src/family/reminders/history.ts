@@ -40,7 +40,7 @@ export function groupByDay(events: readonly ReminderEvent[], timeZone: string): 
     const key = dayKey(new Date(event.scheduled_for), timeZone);
     byDay.set(key, [...(byDay.get(key) ?? []), event]);
   }
-  for (const list of byDay.values()) list.sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
+  for (const list of byDay.values()) list.sort((a, b) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for));
   return byDay;
 }
 

@@ -67,6 +67,7 @@ from app.services.dashboard import sessions_to_baseline
 from app.services.index.compute import index_label
 from app.services.index.registry import DOMAINS
 from app.services.observations import config as obs_config
+from app.services.reminders import adherence, local_day_bounds
 from app.services.sessions import next_check_in_days
 
 router = APIRouter(tags=["dashboard"])
@@ -473,13 +474,8 @@ async def request_test(rid: uuid.UUID, member: Member, session: Session) -> Test
 # --- обзор ----------------------------------------------------------------------------------------------
 
 
-def _percent(confirmed: int, total: int) -> int | None:
-    return round(100 * confirmed / total) if total else None
-
-
 async def load_medication(session: AsyncSession, recipient: CareRecipient, now: datetime) -> MedicationOut:
-    tz = ZoneInfo(recipient.timezone)
-    start = datetime.combine(now.astimezone(tz).date(), time.min, tz)
+    start, end = local_day_bounds(now, ZoneInfo(recipient.timezone))
     today = await session.execute(
         select(ReminderEvent.id, Reminder.title, ReminderEvent.scheduled_for, ReminderEvent.status)
         .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
@@ -487,37 +483,20 @@ async def load_medication(session: AsyncSession, recipient: CareRecipient, now: 
             ReminderEvent.recipient_id == recipient.id,
             Reminder.kind == "medication",
             ReminderEvent.scheduled_for >= start,
-            ReminderEvent.scheduled_for < start + timedelta(days=1),
+            ReminderEvent.scheduled_for < end,
         )
         .order_by(ReminderEvent.scheduled_for)
     )
 
-    last_week = ReminderEvent.scheduled_for >= now - timedelta(days=7)
-    confirmed, total, confirmed_week, total_week = (
-        await session.execute(
-            select(
-                func.count().filter(ReminderEvent.status == "confirmed"),
-                func.count(),
-                func.count().filter(last_week, ReminderEvent.status == "confirmed"),
-                func.count().filter(last_week),
-            )
-            .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
-            .where(
-                ReminderEvent.recipient_id == recipient.id,
-                Reminder.kind == "medication",
-                ReminderEvent.status.in_(("confirmed", "missed")),
-                ReminderEvent.scheduled_for.between(now - timedelta(days=30), now),
-            )
-        )
-    ).one()
+    week, month = await adherence(session, recipient.id, now, kind="medication")
 
     return MedicationOut(
         today=[
             MedicationEventOut(id=i, title=title, scheduled_for=at, status=status)
             for i, title, at, status in today.tuples()
         ],
-        adherence_7d=_percent(confirmed_week, total_week),
-        adherence_30d=_percent(confirmed, total),
+        adherence_7d=week,
+        adherence_30d=month,
     )
 
 
@@ -607,6 +586,7 @@ async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang 
             id=recipient.id,
             display_name=recipient.display_name,
             full_name=recipient.full_name,
+            timezone=recipient.timezone,
             support_level=recipient.support_level,
             role=member.role,
             last_seen_at=recipient.last_seen_at,
