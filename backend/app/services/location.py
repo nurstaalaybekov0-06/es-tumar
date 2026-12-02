@@ -106,17 +106,22 @@ async def apply_point(
     return messages + await refresh_signals(session, recipient.id, now)
 
 
-async def raise_sos(
+async def raise_point_alert(
     session: AsyncSession,
     recipient: CareRecipient,
-    kind: SosKind,
+    *,
+    kind: str,
+    severity: str,
+    template: str,
     point: geofence.Point | None,
     client_ts: datetime | None,
     now: datetime,
+    payload: dict | None = None,
+    refresh: bool = False,
 ) -> tuple[Alert, list[Outgoing]]:
-    """SOS или «Я потерялся»: тревога `critical` и Telegram с точкой (ТЗ 8.9.1).
+    """Тревога с необязательной точкой: SOS, «Я потерялся», падение (ТЗ 8.9.1, 8.9.3).
 
-    Повтор из outbox с тем же `client_ts` не создаёт вторую тревогу.
+    Повтор из outbox с тем же `client_ts` не создаёт вторую тревогу. `refresh` — пересчитать сигналы.
     """
     client_iso = client_ts.isoformat() if client_ts else None
     if client_iso is not None:
@@ -137,9 +142,10 @@ async def raise_sos(
         id=uuid.uuid4(),
         recipient_id=recipient.id,
         kind=kind,
-        severity="critical",
+        severity=severity,
         created_at=now,
         payload={
+            **(payload or {}),
             "lat": point.lat if point else None,
             "lng": point.lng if point else None,
             "accuracy": point.accuracy_m if point else None,
@@ -154,14 +160,72 @@ async def raise_sos(
             params["acc"] = round(point.accuracy_m)
     message = Outgoing(
         recipient.id,
-        kind,
+        template,
         params,
         alert.id,
         location=_location(point) if point else None,
         delayed=is_delayed(client_ts, now),
     )
     messages = [message]
-    if kind == "lost":  # сильный сигнал быта (ТЗ 8.24.1)
+    if refresh:
         await session.flush()
         messages += await refresh_signals(session, recipient.id, now)
     return alert, messages
+
+
+async def raise_sos(
+    session: AsyncSession,
+    recipient: CareRecipient,
+    kind: SosKind,
+    point: geofence.Point | None,
+    client_ts: datetime | None,
+    now: datetime,
+) -> tuple[Alert, list[Outgoing]]:
+    """SOS или «Я потерялся»: тревога `critical` и Telegram с точкой (ТЗ 8.9.1).
+
+    `lost` — сильный сигнал быта (ТЗ 8.24.1): уровень сигналов пересчитывается.
+    """
+    return await raise_point_alert(
+        session,
+        recipient,
+        kind=kind,
+        severity="critical",
+        template=kind,
+        point=point,
+        client_ts=client_ts,
+        now=now,
+        refresh=kind == "lost",
+    )
+
+
+FallResponse = Literal["needs_help", "no_response", "confirmed_ok"]
+FALL_TEMPLATES: dict[str, str] = {"needs_help": "fall_help", "no_response": "fall", "confirmed_ok": "fall_ok"}
+
+
+async def raise_fall(
+    session: AsyncSession,
+    recipient: CareRecipient,
+    response: FallResponse,
+    peak_g: float,
+    point: geofence.Point | None,
+    client_ts: datetime | None,
+    now: datetime,
+) -> tuple[Alert, list[Outgoing]]:
+    """Падение (ТЗ 8.9.3): «Нужна помощь» или нет ответа — `critical` с точкой; «Я в порядке» — `info`.
+
+    Падения без «Я в порядке» — источник «Быт» в сигналах (≥ 2 за 60 дней), поэтому пересчёт.
+    """
+    ok = response == "confirmed_ok"
+    # «Я в порядке» — короткое сообщение без точки: человек ответил сам.
+    return await raise_point_alert(
+        session,
+        recipient,
+        kind="fall",
+        severity="info" if ok else "critical",
+        template=FALL_TEMPLATES[response],
+        point=None if ok else point,
+        client_ts=client_ts,
+        now=now,
+        payload={"response": response, "peak_g": round(peak_g, 2)},
+        refresh=not ok,
+    )

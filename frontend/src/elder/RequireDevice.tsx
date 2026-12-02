@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation } from "react-router";
 
+import { FallAlarm } from "@/features/safety/FallAlarm";
+import { FallDetection } from "@/features/safety/FallDetection";
 import { LocationHeartbeat } from "@/features/safety/LocationHeartbeat";
 import { deviceToken } from "@/lib/deviceToken";
 
@@ -65,7 +67,9 @@ export function RequireDevice() {
     <>
       {me.data.consent_given && <ReminderWatcher />}
       {me.data.consent_given && <LocationHeartbeat />}
+      {me.data.consent_given && me.data.fall_detection_enabled && <FallDetection />}
       <Outlet />
+      {me.data.consent_given && <FallAlarm />}
     </>
   );
 }

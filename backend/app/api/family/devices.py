@@ -65,7 +65,14 @@ async def list_devices(rid: uuid.UUID, member: Member, session: Session) -> list
         .order_by(Device.created_at)
     )
     return [
-        DeviceOut(id=d.id, label=d.label, created_at=d.created_at, last_seen_at=d.last_seen_at) for d in rows
+        DeviceOut(
+            id=d.id,
+            label=d.label,
+            created_at=d.created_at,
+            last_seen_at=d.last_seen_at,
+            fall_sensor=d.fall_sensor,  # type: ignore[arg-type]
+        )
+        for d in rows
     ]
 
 

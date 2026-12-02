@@ -1,3 +1,5 @@
+import { MOTION_GRANTED_KEY } from "@/features/safety/motionSensor";
+
 /** Разрешения телефона для `/app/setup` (ТЗ 4.3): узнать статус и попросить (только по нажатию). */
 export type PermissionKey = "notifications" | "geolocation" | "motion" | "camera" | "microphone";
 export type PermissionStatus = "granted" | "denied" | "prompt" | "unsupported" | "failed";
@@ -6,6 +8,15 @@ export const PERMISSIONS: readonly PermissionKey[] = ["notifications", "geolocat
 
 type MotionWithPermission = typeof DeviceMotionEvent & { requestPermission?: () => Promise<"granted" | "denied"> };
 let motionGranted = false;
+
+/** Детектор падения молча обновит разрешение первым касанием в следующий раз (ТЗ 8.9.3, 14.2). */
+function rememberMotionGranted() {
+  try {
+    localStorage.setItem(MOTION_GRANTED_KEY, "1");
+  } catch {
+    // приватный режим
+  }
+}
 
 function motionApi(): MotionWithPermission | null {
   return typeof DeviceMotionEvent === "undefined" ? null : (DeviceMotionEvent as MotionWithPermission);
@@ -87,6 +98,7 @@ export async function requestPermission(key: PermissionKey): Promise<PermissionS
       if (typeof motion.requestPermission !== "function") return "granted";
       try {
         motionGranted = (await motion.requestPermission()) === "granted";
+        if (motionGranted) rememberMotionGranted();
         return motionGranted ? "granted" : "denied";
       } catch {
         return "failed";

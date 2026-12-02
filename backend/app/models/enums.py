@@ -5,6 +5,7 @@ from __future__ import annotations
 LOCALES = ("ru", "ky")
 GENDERS = ("f", "m")
 GEOFENCE_STATES = ("unknown", "inside", "outside")
+FALL_SENSORS = ("available", "unavailable", "no_permission")  # датчик падений на телефоне (8.9.3)
 SUPPORT_LEVELS = ("independent", "supported", "supervised")
 SIGNAL_LEVELS = ("watch", "discuss", "visit", "urgent")
 CIRCLE_ROLES = ("owner", "member")

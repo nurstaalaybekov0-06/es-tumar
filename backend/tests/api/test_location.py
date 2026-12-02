@@ -378,3 +378,66 @@ async def test_fake_location_is_404_without_demo_mode(clean_db: str) -> None:
     async for e in make_env(clean_db):
         resp = await e.c.post("/api/dev/fake-location", headers=e.device, json=at(1200))
         assert resp.status_code == 404
+
+
+async def fall(e: Env, **body: object) -> httpx.Response:
+    return await e.c.post("/api/device/fall", headers=e.device, json={"peak_g": 3.4, **body})
+
+
+async def test_fall_no_response_and_needs_help_are_critical_with_point(env: Env) -> None:
+    resp = await fall(env, response="no_response", **at(200, accuracy=30))
+    assert resp.status_code == 201, resp.text
+    first = env.telegram.first(CHATS[OWNER])
+    assert first.startswith("🚨") and "не было ответа 30 секунд" in first and "(точность ≈30 м)" in first
+    assert len(env.telegram.locations) == 2
+    client_ts = datetime.now(UTC).replace(microsecond=0).isoformat()
+    help_resp = await fall(env, response="needs_help", client_ts=client_ts)
+    assert help_resp.status_code == 201
+    falls = [(s, p["response"], p["peak_g"], p["lat"]) for k, s, p in await env.alerts() if k == "fall"]
+    assert sorted(falls, key=lambda f: f[1]) == [
+        ("critical", "needs_help", 3.4, None),
+        ("critical", "no_response", 3.4, pytest.approx(at(200)["lat"])),
+    ]
+    assert any("«Нужна помощь»" in t and "координаты не переданы" in t for _, t in env.telegram.sent)
+    # Два падения за 60 дней — сигнал быта: уровень растёт, о нём — отдельное сообщение.
+    assert any(t.startswith("🔔") for _, t in env.telegram.sent)
+    # Повтор из outbox — без второй тревоги.
+    again = await fall(env, response="needs_help", client_ts=client_ts)
+    assert again.json()["alert_id"] == help_resp.json()["alert_id"]
+    assert len([a for a in await env.alerts() if a[0] == "fall"]) == 2
+
+
+async def test_fall_confirmed_ok_is_info_without_point(env: Env) -> None:
+    resp = await fall(env, response="confirmed_ok", peak_g=2.8, **at(200))
+    assert resp.status_code == 201, resp.text
+    [(kind, severity, payload)] = await env.alerts()
+    assert (kind, severity, payload["response"], payload["lat"]) == ("fall", "info", "confirmed_ok", None)
+    assert env.telegram.first(CHATS[OWNER]).startswith("ℹ️") and env.telegram.locations == []
+    assert "«Я в порядке»" in env.telegram.first(CHATS[OWNER])
+    assert len(env.telegram.sent) == 2  # по одному в каждый чат, без сообщения об уровне
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"response": "maybe"},
+        {"response": "needs_help", "peak_g": -1},
+        {"response": "needs_help", "peak_g": 51},
+        {"response": "needs_help", "lat": 1},
+        {"response": "needs_help", "client_ts": "2026-12-02T10:00:00"},
+    ],
+)
+async def test_fall_validation(env: Env, body: dict) -> None:
+    resp = await env.c.post("/api/device/fall", headers=env.device, json={"peak_g": 3, **body})
+    assert resp.status_code == 422, resp.text
+
+
+async def test_fall_sensor_status_reaches_family(env: Env) -> None:
+    devices = await env.c.get(f"/api/recipients/{env.rid}/devices", headers=auth_header(OWNER))
+    assert [d["fall_sensor"] for d in devices.json()] == [None]
+    await env.beat({"fall_sensor": "unavailable"})
+    await env.beat()  # отметка без поля не стирает известное значение
+    devices = await env.c.get(f"/api/recipients/{env.rid}/devices", headers=auth_header(OWNER))
+    assert [d["fall_sensor"] for d in devices.json()] == ["unavailable"]
+    bad = await env.c.post("/api/device/heartbeat", headers=env.device, json={"fall_sensor": "broken"})
+    assert bad.status_code == 422

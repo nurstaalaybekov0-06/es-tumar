@@ -9,7 +9,7 @@ import { useDeviceMe } from "@/elder/useDeviceMe";
 import { outbox } from "@/lib/outbox";
 
 import { emergencyContacts } from "./contacts";
-import { CallButtons, HomeCard } from "./ContactBlocks";
+import { AlarmStatus, CallButtons, HomeCard } from "./ContactBlocks";
 import { locateOnce } from "./heartbeat";
 import { sendSos, type SosDeps, type SosKind, type SosPhase } from "./sos";
 
@@ -57,17 +57,7 @@ export function HelpPage({ deps = browserDeps }: { deps?: Omit<SosDeps, "onPhase
 
   return (
     <ElderLayout>
-      {phase === "sending" && <p role="status" className="text-elder-h font-semibold">{t("safety.sending")}</p>}
-      {phase === "sent" && <p role="status" className="text-elder-h font-semibold">{t("safety.sent")}</p>}
-      {phase === "offline" && (
-        <div role="alert" className="flex flex-col gap-2 rounded-lg bg-apricot-soft p-4">
-          <p className="text-elder-h font-semibold">{t("safety.offline")}</p>
-          <p className="text-elder-lg">{t("safety.offlineRetry")}</p>
-        </div>
-      )}
-      {phase === "failed" && (
-        <p role="alert" className="rounded-lg bg-apricot-soft p-4 text-elder-h font-semibold">{t("safety.failed")}</p>
-      )}
+      <AlarmStatus phase={phase} />
       <CallButtons relatives={contacts} />
       <HomeCard me={me} />
     </ElderLayout>

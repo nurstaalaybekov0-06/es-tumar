@@ -22,7 +22,15 @@ from sqlalchemy.dialects.postgresql import ARRAY, CHAR, DOUBLE_PRECISION, JSONB,
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, created_at_col, in_list, recipient_fk, tstz, uuid_pk
-from app.models.enums import CIRCLE_ROLES, GENDERS, GEOFENCE_STATES, LOCALES, SIGNAL_LEVELS, SUPPORT_LEVELS
+from app.models.enums import (
+    CIRCLE_ROLES,
+    FALL_SENSORS,
+    GENDERS,
+    GEOFENCE_STATES,
+    LOCALES,
+    SIGNAL_LEVELS,
+    SUPPORT_LEVELS,
+)
 
 
 class Profile(Base):
@@ -178,6 +186,7 @@ class Device(Base):
     __tablename__ = "devices"
     __table_args__ = (
         Index("ix_devices_recipient_active", "recipient_id", postgresql_where=text("revoked_at IS NULL")),
+        CheckConstraint(in_list("fall_sensor", FALL_SENSORS), name="fall_sensor"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -188,6 +197,7 @@ class Device(Base):
     created_at: Mapped[datetime] = created_at_col()
     last_seen_at: Mapped[datetime | None] = tstz()
     revoked_at: Mapped[datetime | None] = tstz()
+    fall_sensor: Mapped[str | None] = mapped_column(Text)  # сообщает телефон в heartbeat
 
 
 class PushSubscription(Base):

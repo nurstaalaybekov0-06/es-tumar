@@ -187,6 +187,12 @@ function DevicesSection({ rid }: { rid: string }) {
                         ? t("family.settings.deviceSeen", { time: formatAgo(new Date(d.last_seen_at), i18n.language) })
                         : t("family.settings.deviceNeverSeen")}
                     </p>
+                    {d.fall_sensor === "unavailable" && (
+                      <p className="text-sm text-ink-muted">{t("family.settings.fallSensorUnavailable")}</p>
+                    )}
+                    {d.fall_sensor === "no_permission" && (
+                      <p className="text-sm text-ink-muted">{t("family.settings.fallSensorNoPermission")}</p>
+                    )}
                   </div>
                   <ConfirmAction
                     text={t("family.settings.disconnectConfirm")}

@@ -333,6 +333,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/device/fall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fall
+         * @description Ответ на проверку падения (ТЗ 8.9.3).
+         *
+         *     «Нужна помощь» и нет ответа — `critical` с точкой, «Я в порядке» — `info`.
+         */
+        post: operations["fall_api_device_fall_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/device/sessions": {
         parameters: {
             query?: never;
@@ -1508,6 +1530,11 @@ export interface components {
             created_at: string;
             /** Last Seen At */
             last_seen_at: string | null;
+            /**
+             * Fall Sensor
+             * @description Датчик падений на этом телефоне; `null` — телефон ещё не сообщал (ТЗ 8.9.3)
+             */
+            fall_sensor: ("available" | "unavailable" | "no_permission") | null;
         };
         /**
          * DeviceRelativeOut
@@ -1647,6 +1674,33 @@ export interface components {
             /** Y */
             y: number;
         };
+        /**
+         * FallIn
+         * @description Ответ на проверку после подозрения на падение (ТЗ 8.9.3).
+         */
+        FallIn: {
+            /**
+             * Response
+             * @enum {string}
+             */
+            response: "needs_help" | "no_response" | "confirmed_ok";
+            /**
+             * Peak G
+             * @description Пик ускорения при ударе, g
+             */
+            peak_g: number;
+            /** Lat */
+            lat?: number | null;
+            /** Lng */
+            lng?: number | null;
+            /** Accuracy */
+            accuracy?: number | null;
+            /**
+             * Client Ts
+             * @description Время ответа на телефоне; повтор из outbox с тем же временем не дублирует тревогу
+             */
+            client_ts?: string | null;
+        };
         /** FindingOut */
         FindingOut: {
             /** Code */
@@ -1732,6 +1786,11 @@ export interface components {
             accuracy?: number | null;
             /** Client Ts */
             client_ts?: string | null;
+            /**
+             * Fall Sensor
+             * @description Датчик падений: телефон сообщает при запуске детектора (ТЗ 8.9.3)
+             */
+            fall_sensor?: ("available" | "unavailable" | "no_permission") | null;
         };
         /** HeartbeatOut */
         HeartbeatOut: {
@@ -4042,6 +4101,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SosIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SosOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    fall_api_device_fall_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FallIn"];
             };
         };
         responses: {

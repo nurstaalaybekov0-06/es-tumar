@@ -14,7 +14,7 @@ const base = `/api/recipients/${recipientFixture.id}`;
 const self = { user_id: "self", full_name: "Эрмек", role: "owner", relation: "сын", created_at: recipientFixture.created_at } as const;
 const otherOwner = { ...self, user_id: "owner-2", full_name: "Айгуль" };
 const member = { ...self, user_id: "member-1", full_name: "Алия", role: "member", relation: "внучка" } as const;
-const phone: Schemas["DeviceOut"] = { id: "old-phone", label: "Телефон Апы", created_at: recipientFixture.created_at, last_seen_at: null };
+const phone: Schemas["DeviceOut"] = { id: "old-phone", label: "Телефон Апы", created_at: recipientFixture.created_at, last_seen_at: null, fall_sensor: "unavailable" };
 
 function renderSettings(
   recipient: Schemas["RecipientOut"] = recipientFixture,
@@ -111,6 +111,7 @@ describe("настройки близкого", () => {
     await user.click(confirm.getByRole("button", { name: "Отключить" }));
     expect(await confirm.findByRole("alert")).toBeInTheDocument();
     expect(devices.getByText("Телефон Апы")).toBeInTheDocument();
+    expect(devices.getByText("Датчик падений недоступен на этом телефоне")).toBeInTheDocument();
     await user.click(confirm.getByRole("button", { name: "Отключить" }));
     expect(await devices.findByText("Телефон близкого ещё не подключён")).toBeInTheDocument();
     expect(devices.getByRole("heading", { name: "Телефоны" })).toHaveFocus();

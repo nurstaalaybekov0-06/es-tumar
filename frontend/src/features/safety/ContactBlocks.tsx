@@ -5,8 +5,29 @@ import type { Schemas } from "@/api/client";
 import { BigAnchor } from "@/elder/ui/BigButton";
 
 import { emergencyContacts, telHref, wayHomeUrl, type DeviceRelative } from "./contacts";
+import type { SosPhase } from "./sos";
 
 type Me = Schemas["DeviceMe"];
+
+/** Что стало с сообщением родным: отправляем, получили, нет сети, не удалось. */
+export function AlarmStatus({ phase }: { phase: SosPhase }) {
+  const { t } = useTranslation();
+  switch (phase) {
+    case "sending":
+      return <p role="status" className="text-elder-h font-semibold">{t("safety.sending")}</p>;
+    case "sent":
+      return <p role="status" className="text-elder-h font-semibold">{t("safety.sent")}</p>;
+    case "offline":
+      return (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg bg-apricot-soft p-4">
+          <p className="text-elder-h font-semibold">{t("safety.offline")}</p>
+          <p className="text-elder-lg">{t("safety.offlineRetry")}</p>
+        </div>
+      );
+    case "failed":
+      return <p role="alert" className="rounded-lg bg-apricot-soft p-4 text-elder-h font-semibold">{t("safety.failed")}</p>;
+  }
+}
 
 export function CallButtons({ relatives }: { relatives: DeviceRelative[] }) {
   const { t } = useTranslation();

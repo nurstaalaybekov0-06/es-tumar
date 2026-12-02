@@ -39,11 +39,17 @@ class PairOut(BaseModel):
     recipient: PairedRecipient
 
 
+FallSensor = Literal["available", "unavailable", "no_permission"]
+
+
 class DeviceOut(BaseModel):
     id: uuid.UUID
     label: str | None
     created_at: datetime
     last_seen_at: datetime | None
+    fall_sensor: FallSensor | None = Field(
+        description="Датчик падений на этом телефоне; `null` — телефон ещё не сообщал (ТЗ 8.9.3)"
+    )
 
 
 class DeviceMe(BaseModel):
@@ -88,6 +94,9 @@ class HeartbeatIn(BaseModel):
     lng: Lng | None = None
     accuracy: Annotated[float, Field(ge=0, le=100_000)] | None = None
     client_ts: datetime | None = None
+    fall_sensor: FallSensor | None = Field(
+        default=None, description="Датчик падений: телефон сообщает при запуске детектора (ТЗ 8.9.3)"
+    )
 
 
 class HeartbeatOut(BaseModel):

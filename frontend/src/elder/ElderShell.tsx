@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { Outlet } from "react-router";
 
 import { setDeviceAuth } from "@/api/client";
+import { clearFallAlarm } from "@/features/safety/fallAlarmStore";
 import { setGeofenceState } from "@/features/safety/geofenceState";
 import { deviceToken } from "@/lib/deviceToken";
 import { outbox } from "@/lib/outbox";
@@ -23,6 +24,7 @@ export function ElderShell() {
       if (previous) void outbox().discard(previous).catch(() => undefined);
       if (next) void outbox().flush().catch(() => undefined);
       setGeofenceState(null);
+      clearFallAlarm();
       queryClient.removeQueries({ queryKey: ["device"] });
     });
     return () => {

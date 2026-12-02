@@ -15,10 +15,10 @@ from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
-from app.schemas.location import SosIn, SosOut
+from app.schemas.location import FallIn, SosIn, SosOut
 from app.security import hash_token, new_token
 from app.services import geofence
-from app.services.location import apply_point, lock_recipient, raise_sos
+from app.services.location import apply_point, lock_recipient, raise_fall, raise_sos
 from app.services.messages import device_messages
 from app.services.relatives import device_relatives
 from app.services.sessions import next_check_in_days, practiced_today, screenings_done
@@ -200,7 +200,10 @@ async def heartbeat(
     device_id = await session.scalar(
         update(Device)
         .where(Device.id == device.device_id, Device.revoked_at.is_(None))
-        .values(last_seen_at=func.greatest(Device.last_seen_at, now))
+        .values(
+            last_seen_at=func.greatest(Device.last_seen_at, now),
+            fall_sensor=body.fall_sensor if body.fall_sensor is not None else Device.fall_sensor,
+        )
         .returning(Device.id)
     )
     if device_id is None:
@@ -221,6 +224,28 @@ async def sos(body: SosIn, device: CurrentDevice, session: Session, request: Req
     if body.lat is not None and body.lng is not None:
         point = geofence.Point(body.lat, body.lng, body.accuracy)
     alert, messages = await raise_sos(session, recipient, body.kind, point, body.client_ts, now)
+    result = SosOut(alert_id=alert.id)
+    await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
+    return result
+
+
+@router.post("/fall", response_model=SosOut, status_code=201)
+async def fall(body: FallIn, device: CurrentDevice, session: Session, request: Request) -> SosOut:
+    """Ответ на проверку падения (ТЗ 8.9.3).
+
+    «Нужна помощь» и нет ответа — `critical` с точкой, «Я в порядке» — `info`.
+    """
+    now = datetime.now(UTC)
+    recipient = await lock_recipient(session, device.recipient_id)
+    if recipient is None:
+        raise _device_unauthorized()
+    point = None
+    if body.lat is not None and body.lng is not None:
+        point = geofence.Point(body.lat, body.lng, body.accuracy)
+    alert, messages = await raise_fall(
+        session, recipient, body.response, body.peak_g, point, body.client_ts, now
+    )
     result = SosOut(alert_id=alert.id)
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)

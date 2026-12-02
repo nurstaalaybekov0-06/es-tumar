@@ -36,6 +36,9 @@ def test_offline_upgrade_matches_model_ddl() -> None:
     # Колонки, добавленные следующими миграциями (`ALTER TABLE t ADD COLUMN …`), — часть итоговой таблицы.
     for table, column in re.findall(r"^ALTER TABLE (\w+) ADD COLUMN (.+?);$", sql, re.MULTILINE):
         migration_tables[table] = sorted([*migration_tables[table], column.strip()])
+    # …и ограничения (`ALTER TABLE t ADD CONSTRAINT …`).
+    for table, constraint in re.findall(r"^ALTER TABLE (\w+) ADD (CONSTRAINT .+?);$", sql, re.MULTILINE):
+        migration_tables[table] = sorted([*migration_tables[table], constraint.strip()])
     assert set(migration_tables) == EXPECTED_TABLES | {"alembic_version"}
     del migration_tables["alembic_version"]
 
