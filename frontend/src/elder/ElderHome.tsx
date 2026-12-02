@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Schemas } from "@/api/client";
+import { emergencyContacts, telHref } from "@/features/safety/contacts";
+import { useAwayFromHome } from "@/features/safety/geofenceState";
 import { outbox } from "@/lib/outbox";
 import { cn } from "@/ui/cn";
 
@@ -11,7 +13,7 @@ import { FamilyNotes } from "./home/FamilyNotes";
 import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
 import { NextReminderCard } from "./reminders/NextReminderCard";
 import { type ReminderEvent, useToday } from "./reminders/reminders";
-import { BigLink } from "./ui/BigButton";
+import { BigAnchor, BigLink } from "./ui/BigButton";
 import { CallIcon, HomeIcon, PracticeIcon, WhoIcon } from "./ui/icons";
 import { Tile } from "./ui/Tile";
 import { useDeviceMe } from "./useDeviceMe";
@@ -89,6 +91,9 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, re
   const clock = localClock(now, zone);
   const level = me.support_level;
   const simple = level === "supervised";
+  const away = useAwayFromHome(now.getTime());
+  // «Простой экран»: «Позвонить родным» сразу набирает первый экстренный контакт (ТЗ 8.16.2).
+  const [firstContact] = emergencyContacts(me.relatives);
 
   return (
     <ElderLayout home className="max-sm:px-3">
@@ -106,6 +111,12 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, re
         <p className="text-elder-lg font-semibold wrap-anywhere">{t("elder.greeting", { name: me.display_name })}</p>
       )}
 
+      {away && (
+        <BigLink to="/app/home-info" variant="neutral" className="border-4 border-apricot bg-apricot-soft">
+          {t("safety.farFromHome")}
+        </BigLink>
+      )}
+
       <FamilyNotes messages={me.messages} simple={simple} />
 
       {/* TODO(QUESTION-13): в «С поддержкой» баннер тоже — проверка идёт вместе с родственником (ТЗ 8.5, 8.16.1). */}
@@ -119,9 +130,15 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, re
       {reminders && <NextReminderCard events={reminders} now={new Date(now.getTime() + reminderSkew)} zone={zone} />}
 
       {simple ? (
-        <BigLink to="/app/call" size="large">
-          {t("elder.callFamily")}
-        </BigLink>
+        firstContact?.phone ? (
+          <BigAnchor href={telHref(firstContact.phone)} size="large">
+            {t("elder.callFamily")}
+          </BigAnchor>
+        ) : (
+          <BigLink to="/app/call" size="large">
+            {t("elder.callFamily")}
+          </BigLink>
+        )
       ) : (
         <nav aria-label={t("common.appName")} className="grid grid-cols-2 gap-4">
           {tileOrder[level].map((key) => {

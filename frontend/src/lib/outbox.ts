@@ -9,7 +9,8 @@ export type OutboxRequest =
   | { kind: "confirm"; eventId: string; body: Schemas["ConfirmIn"] }
   | { kind: "game"; body: GameBody }
   | { kind: "finishSession"; sessionId: string; body: Schemas["SessionFinish"] }
-  | { kind: "heartbeat"; body: Schemas["HeartbeatIn"] };
+  | { kind: "heartbeat"; body: Schemas["HeartbeatIn"] }
+  | { kind: "sos"; body: Schemas["SosIn"] };
 
 interface OutboxEntry {
   id: number;
@@ -59,6 +60,8 @@ const apiSender: Sender = async (request, token) => {
       })).response.status);
     case "heartbeat":
       return resultFor((await api.POST("/api/device/heartbeat", { ...options, body: request.body })).response.status);
+    case "sos":
+      return resultFor((await api.POST("/api/device/sos", { ...options, body: request.body })).response.status);
   }
 };
 

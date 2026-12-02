@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, useLocation } from "react-router";
 
+import { LocationHeartbeat } from "@/features/safety/LocationHeartbeat";
 import { deviceToken } from "@/lib/deviceToken";
 
 import { readElderLanguage } from "./deviceLanguage";
@@ -63,6 +64,7 @@ export function RequireDevice() {
   return (
     <>
       {me.data.consent_given && <ReminderWatcher />}
+      {me.data.consent_given && <LocationHeartbeat />}
       <Outlet />
     </>
   );

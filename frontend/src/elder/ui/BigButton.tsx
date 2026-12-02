@@ -16,3 +16,8 @@ export function BigButton({
 export function BigLink({ variant, className, size, ...rest }: LinkProps & { variant?: ElderVariant; size?: ElderSize }) {
   return <Link className={elderButtonClass(variant, className, size)} {...rest} />;
 }
+
+/** Внешняя ссылка того же вида: `tel:`, карта (ТЗ 5.2, 8.9.1). */
+export function BigAnchor({ variant, className, size, ...rest }: ComponentPropsWithRef<"a"> & { variant?: ElderVariant; size?: ElderSize }) {
+  return <a className={elderButtonClass(variant, className, size)} {...rest} />;
+}

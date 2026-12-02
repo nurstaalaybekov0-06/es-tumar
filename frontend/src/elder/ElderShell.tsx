@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect } from "react";
 import { Outlet } from "react-router";
 
 import { setDeviceAuth } from "@/api/client";
+import { setGeofenceState } from "@/features/safety/geofenceState";
 import { deviceToken } from "@/lib/deviceToken";
 import { outbox } from "@/lib/outbox";
 import { unlockTone } from "@/elder/games/tone";
@@ -21,6 +22,7 @@ export function ElderShell() {
       current = next;
       if (previous) void outbox().discard(previous).catch(() => undefined);
       if (next) void outbox().flush().catch(() => undefined);
+      setGeofenceState(null);
       queryClient.removeQueries({ queryKey: ["device"] });
     });
     return () => {
