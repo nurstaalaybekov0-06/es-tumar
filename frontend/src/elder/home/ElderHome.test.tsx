@@ -147,12 +147,14 @@ describe("главный экран пожилого по режимам (ТЗ 5
 });
 
 function openHome(over: Partial<Schemas["DeviceMe"]> | (() => Partial<Schemas["DeviceMe"]>) = {}) {
-  localStorage.setItem(DEVICE_TOKEN_KEY, "test-device-token");
+  const token = crypto.randomUUID();
+  localStorage.setItem(DEVICE_TOKEN_KEY, token);
   const heartbeat = vi.fn<(request: Request) => Promise<Response>>().mockRejectedValue(new TypeError("offline"));
   vi.stubGlobal("fetch", async (request: Request) => {
     const path = new URL(request.url).pathname;
     if (path === "/api/device/heartbeat") return heartbeat(request);
     if (path === "/api/device/me") return Response.json({ ...ME, ...(typeof over === "function" ? over() : over) });
+    if (path === "/api/device/today") return Response.json({ server_time: new Date().toISOString(), events: [] });
     throw new Error(`Unexpected request: ${request.url}`);
   });
   const router = createMemoryRouter([{
@@ -170,7 +172,7 @@ function openHome(over: Partial<Schemas["DeviceMe"]> | (() => Partial<Schemas["D
       </QueryClientProvider>
     </StrictMode>,
   );
-  return { heartbeat, router, unmount: view.unmount };
+  return { heartbeat, token, router, unmount: view.unmount };
 }
 
 it("метка «сегодня» возвращается на открытом экране при смене местного дня", async () => {
@@ -186,12 +188,12 @@ it("метка «сегодня» возвращается на открытом
 });
 
 it("heartbeat отправляется один раз на открытие в StrictMode, при ошибке сети экран остаётся доступен", async () => {
-  const { heartbeat, router } = openHome();
+  const { heartbeat, token, router } = openHome();
   expect(await screen.findByText("Здравствуйте, Апа!")).toBeInTheDocument();
   await waitFor(() => expect(heartbeat).toHaveBeenCalledTimes(1));
   const request = heartbeat.mock.calls[0]![0];
   expect(request.method).toBe("POST");
-  expect(request.headers.get("X-Device-Token")).toBe("test-device-token");
+  expect(request.headers.get("X-Device-Token")).toBe(token);
   expect(await request.json()).toEqual({ client_ts: "2026-11-30T03:05:00.000Z" });
   expect(screen.getByRole("link", { name: "Помощь" })).toBeInTheDocument();
   await act(() => router.navigate("/app/help"));

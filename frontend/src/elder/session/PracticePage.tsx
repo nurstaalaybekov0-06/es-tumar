@@ -12,7 +12,7 @@ import { GameRunner, type DailyGame } from "../games/GameRunner";
 import { layoutOfDay } from "../games/trail";
 import { localIsoDate, safeTimeZone } from "../home/time";
 import { BigButton } from "../ui/BigButton";
-import { useDeviceMe } from "../useDeviceMe";
+import { useDeviceMe, useDeviceSession } from "../useDeviceMe";
 import { saveGame } from "./api";
 import { ProgressDots, SessionError, SessionFinish, SessionUnavailable } from "./SessionParts";
 import { DAILY_GAMES, practiceSteps, progressSteps } from "./steps";
@@ -21,8 +21,9 @@ import { useSessionRun, useSessionStart, useSessionStep } from "./useSessionRun"
 /** `/app/practice` — ежедневное занятие (ТЗ 8.5, `kind=daily`). */
 export function PracticePage() {
   const me = useDeviceMe();
+  const { version } = useDeviceSession();
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <PracticeFlow key={`${me.data.id}:${me.data.support_level}`} me={me.data} />;
+  return <PracticeFlow key={`${me.data.id}:${me.data.support_level}:${version}`} me={me.data} />;
 }
 
 export function PracticeFlow({ me }: { me: Schemas["DeviceMe"] }) {
@@ -87,7 +88,7 @@ export function PracticeFlow({ me }: { me: Schemas["DeviceMe"] }) {
             game={game}
             layoutId={layoutId}
             onFinish={(result) => {
-              if (!complete(game, (id) => saveGame(game, id, result))) return;
+              if (!complete(game, (id, token) => saveGame(game, id, result, token))) return;
               if (game === "pairs") {
                 setLayoutId(layoutOfDay(me.id, localIsoDate(new Date(), safeTimeZone(me.timezone))));
               }

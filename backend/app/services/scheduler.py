@@ -36,7 +36,7 @@ from app.models import (
 )
 from app.services.index.store import recompute_day, run_rules
 from app.services.observations.config import QUESTIONNAIRE_INTERVAL_DAYS
-from app.services.reminders import planned_times
+from app.services.reminders import mark_missed, planned_times
 from app.services.signal_store import refresh_signals
 from app.services.storage import DELETE_BATCH, Storage, StorageError
 from app.services.telegram import Outgoing, TelegramSender, deliver
@@ -163,13 +163,14 @@ async def notify_due(session: AsyncSession, now: datetime, stats: TickStats) -> 
             ReminderEvent.status == "pending",
             ReminderEvent.scheduled_for <= now,
             ReminderEvent.scheduled_for >= now - NOTIFY_WINDOW,
+            or_(ReminderEvent.snoozed_until.is_(None), ReminderEvent.snoozed_until <= now),
         )
         .with_for_update(skip_locked=True)
     )
     notified = await session.execute(
         update(ReminderEvent)
         .where(ReminderEvent.id.in_(pending))
-        .values(status="notified", notified_at=now)
+        .values(status="notified", notified_at=now, snoozed_until=None)
         .returning(ReminderEvent.id)
     )
     stats.notified = len(notified.all())
@@ -215,26 +216,9 @@ async def escalate(session: AsyncSession, now: datetime, stats: TickStats) -> No
     )
     messages: list[Outgoing] = []
     for event, title, tz in rows.tuples():
-        event.status = "missed"
-        event.escalated_at = now
-        at = event.scheduled_for.astimezone(ZoneInfo(tz)).strftime("%H:%M")
-        alert = Alert(
-            id=uuid.uuid4(),
-            recipient_id=event.recipient_id,
-            kind="missed_reminder",
-            severity="warning",
-            created_at=now,
-            payload={
-                "reminder_event_id": str(event.id),
-                "reminder_id": str(event.reminder_id),
-                "title": title,
-                "time": at,
-            },
-        )
+        alert, message = mark_missed(event, title, tz, now)
         session.add(alert)
-        messages.append(
-            Outgoing(event.recipient_id, "missed_reminder", {"title": title, "time": at}, alert.id)
-        )
+        messages.append(message)
     skippable = (
         select(ReminderEvent.id)
         .join(Reminder, Reminder.id == ReminderEvent.reminder_id)

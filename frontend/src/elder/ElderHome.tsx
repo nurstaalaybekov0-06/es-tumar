@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +9,7 @@ import { ElderLanguageSwitch } from "./ElderLanguageSwitch";
 import { ElderLayout } from "./ElderLayout";
 import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
 import { NextReminderCard } from "./reminders/NextReminderCard";
-import { type ReminderEvent, todayQuery } from "./reminders/reminders";
+import { type ReminderEvent, useToday } from "./reminders/reminders";
 import { BigLink } from "./ui/BigButton";
 import { CallIcon, HomeIcon, PracticeIcon, WhoIcon } from "./ui/icons";
 import { Tile } from "./ui/Tile";
@@ -66,16 +65,17 @@ export function ElderHome() {
     // При открытии — отметка «был в приложении» (ТЗ 8.9.2); без сети в outbox остаётся только последняя.
     void outbox().post({ kind: "heartbeat", body: { client_ts: new Date().toISOString() } }).catch(() => undefined);
   }, []);
-  const today = useQuery(todayQuery);
+  const today = useToday();
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <HomeScreen me={me.data} profileUpdatedAt={me.dataUpdatedAt} refreshProfile={me.refetch} reminders={today.data?.events} />;
+  return <HomeScreen me={me.data} profileUpdatedAt={me.dataUpdatedAt} refreshProfile={me.refetch} reminders={today.events} reminderSkew={today.skew} />;
 }
 
-export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders }: {
+export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, reminderSkew = 0 }: {
   me: Me;
   profileUpdatedAt?: number;
   refreshProfile?: () => void;
   reminders?: ReminderEvent[];
+  reminderSkew?: number;
 }) {
   const { t, i18n } = useTranslation();
   const now = useNow();
@@ -113,7 +113,7 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders }: 
         </BigLink>
       )}
 
-      {reminders && <NextReminderCard events={reminders} now={now} zone={zone} />}
+      {reminders && <NextReminderCard events={reminders} now={new Date(now.getTime() + reminderSkew)} zone={zone} />}
 
       {simple ? (
         <BigLink to="/app/call" size="large">

@@ -594,3 +594,27 @@ async def test_automatic_reason_kept_when_family_excludes_again(env, reason: str
     )
     assert restore.status_code == 200 and restore.json()["excluded_reason"] is None
     assert restore.json()["excluded_from_index"] is False
+
+
+async def test_outbox_game_retry_after_finish_preserves_single_attempt(env) -> None:
+    c, url = env
+    _, h = await device_for(c)
+    sid = (await start(c, h)).json()["session_id"]
+    at = datetime.now(UTC)
+    body = attempt("sequence", at, session_id=sid, client_ts=at.isoformat())
+    responses = await asyncio.gather(*(c.post("/api/device/games", headers=h, json=body) for _ in range(2)))
+    assert [response.status_code for response in responses] == [201, 201]
+    first, second = (response.json() for response in responses)
+    assert first == second
+    assert (
+        await c.post(f"/api/device/sessions/{sid}/finish", headers=h, json={"steps": {"sequence": "done"}})
+    ).status_code == 204
+    repeated = await c.post("/api/device/games", headers=h, json=body)
+    assert repeated.status_code == 201 and repeated.json() == first
+    new_attempt = await c.post(
+        "/api/device/games",
+        headers=h,
+        json=attempt("sequence", at - timedelta(milliseconds=1), session_id=sid, client_ts=at.isoformat()),
+    )
+    assert new_attempt.status_code == 409 and new_attempt.json()["code"] == "SESSION_FINISHED"
+    assert await sql(url, "select id from game_results") == [(uuid.UUID(first["id"]),)]

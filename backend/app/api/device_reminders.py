@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
@@ -15,6 +15,7 @@ from app.api.deps import CurrentDevice, Session, utcnow
 from app.errors import AppError, ErrorResponse, not_found
 from app.models import CareRecipient, Reminder, ReminderEvent
 from app.schemas.reminders import EventStatus, ReminderKind
+from app.services.reminders import CONFIRM_AHEAD, confirmation_time, local_day_bounds
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -23,9 +24,7 @@ router = APIRouter(
     responses={401: {"model": ErrorResponse, "description": "Нет или неверный X-Device-Token"}},
 )
 
-CONFIRM_AHEAD = timedelta(hours=1)  # как у семьи: заранее отмечается только ближайшее событие
 SNOOZE_MIN, SNOOZE_MAX = 5, 30  # «Позже (10 мин)», ТЗ 8.7.4
-CLIENT_TS_MAX_AGE = timedelta(days=2)  # отметка из outbox старше — время сервера
 NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -53,7 +52,7 @@ class ConfirmIn(BaseModel):
 
 
 class SnoozeIn(BaseModel):
-    minutes: int = Field(default=10, ge=SNOOZE_MIN, le=SNOOZE_MAX)
+    minutes: int = Field(default=10, strict=True, ge=SNOOZE_MIN, le=SNOOZE_MAX)
 
 
 def _out(event: ReminderEvent, reminder: Reminder, urls: dict[str, str]) -> DeviceReminderEventOut:
@@ -88,11 +87,12 @@ async def today(
     device: CurrentDevice, session: Session, request: Request, response: Response
 ) -> DeviceTodayOut:
     """События напоминаний на сегодня по местному дню подопечного (ТЗ 10.6)."""
-    tz = ZoneInfo(
-        await session.scalar(select(CareRecipient.timezone).where(CareRecipient.id == device.recipient_id))
+    timezone = await session.scalar(
+        select(CareRecipient.timezone).where(CareRecipient.id == device.recipient_id)
     )
-    now = utcnow()
-    start = datetime.combine(now.astimezone(tz).date(), time.min, tz)
+    if timezone is None:
+        raise not_found()
+    start, end = local_day_bounds(utcnow(), ZoneInfo(timezone))
     rows = (
         (
             await session.execute(
@@ -100,8 +100,9 @@ async def today(
                 .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
                 .where(
                     ReminderEvent.recipient_id == device.recipient_id,
+                    Reminder.recipient_id == device.recipient_id,
                     ReminderEvent.scheduled_for >= start,
-                    ReminderEvent.scheduled_for < start + timedelta(days=1),
+                    ReminderEvent.scheduled_for < end,
                 )
                 .order_by(ReminderEvent.scheduled_for, ReminderEvent.id)
             )
@@ -112,16 +113,24 @@ async def today(
     await session.commit()
     urls = await _signed(request, [reminder for _, reminder in rows])
     response.headers.update(NO_STORE)
-    return DeviceTodayOut(server_time=now, events=[_out(event, reminder, urls) for event, reminder in rows])
+    return DeviceTodayOut(
+        server_time=utcnow(), events=[_out(event, reminder, urls) for event, reminder in rows]
+    )
 
 
-async def _locked_event(session: Session, device_recipient: uuid.UUID, event_id: uuid.UUID) -> tuple:
+async def _locked_event(
+    session: Session, device_recipient: uuid.UUID, event_id: uuid.UUID
+) -> tuple[ReminderEvent, Reminder]:
     row = (
         (
             await session.execute(
                 select(ReminderEvent, Reminder)
                 .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
-                .where(ReminderEvent.id == event_id, ReminderEvent.recipient_id == device_recipient)
+                .where(
+                    ReminderEvent.id == event_id,
+                    ReminderEvent.recipient_id == device_recipient,
+                    Reminder.recipient_id == device_recipient,
+                )
                 .with_for_update(of=ReminderEvent)
             )
         )
@@ -150,12 +159,8 @@ async def confirm(
     if event.status != "confirmed":
         if event.scheduled_for > now + CONFIRM_AHEAD:
             raise AppError(409, "EVENT_NOT_DUE", "This reminder is not due yet")
-        at = now
-        if body.client_ts is not None and now - CLIENT_TS_MAX_AGE <= body.client_ts <= now:
-            # Из outbox: время нажатия, а не доставки (ТЗ 10.6).
-            at = max(body.client_ts, event.scheduled_for - CONFIRM_AHEAD)
         event.status = "confirmed"
-        event.confirmed_at = at
+        event.confirmed_at = confirmation_time(event.scheduled_for, now, body.client_ts)
         event.confirmed_by = "elder"
         event.snoozed_until = None
     await session.commit()
