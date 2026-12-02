@@ -233,7 +233,7 @@ def _point(row: IndexSnapshot) -> IndexPointOut:
     )
 
 
-async def _index(session: AsyncSession, recipient: CareRecipient, days: int, now: datetime) -> IndexOut:
+async def load_index(session: AsyncSession, recipient: CareRecipient, days: int, now: datetime) -> IndexOut:
     tz = ZoneInfo(recipient.timezone)
     today = now.astimezone(tz).date()
     since = today - timedelta(days=days - 1)
@@ -309,7 +309,7 @@ async def get_index(
     rid: uuid.UUID, member: Member, session: Session, days: Annotated[int, Query(ge=1, le=365)] = 90
 ) -> IndexOut:
     recipient = await _recipient(session, rid)
-    return await _index(session, recipient, days, datetime.now(UTC))
+    return await load_index(session, recipient, days, datetime.now(UTC))
 
 
 # --- тесты часов и игры -------------------------------------------------------------------------------
@@ -473,7 +473,7 @@ def _percent(confirmed: int, total: int) -> int | None:
     return round(100 * confirmed / total) if total else None
 
 
-async def _medication(session: AsyncSession, recipient: CareRecipient, now: datetime) -> MedicationOut:
+async def load_medication(session: AsyncSession, recipient: CareRecipient, now: datetime) -> MedicationOut:
     tz = ZoneInfo(recipient.timezone)
     start = datetime.combine(now.astimezone(tz).date(), time.min, tz)
     today = await session.execute(
@@ -618,8 +618,8 @@ async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang 
             for a in alerts
             if a.acknowledged_at is None and a.severity in UNREAD_SEVERITIES
         ],
-        index=await _index(session, recipient, 90, now),
-        medication=await _medication(session, recipient, now),
+        index=await load_index(session, recipient, 90, now),
+        medication=await load_medication(session, recipient, now),
         last_clock_test=LastClockOut(
             id=last_clock.id,
             created_at=last_clock.created_at,

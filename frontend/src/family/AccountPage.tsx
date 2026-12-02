@@ -11,10 +11,11 @@ import { ErrorState, LoadingState } from "@/ui/states";
 import { useAuth } from "./auth/authContext";
 import { focusInvalidField, PHONE_PATTERN } from "./auth/authErrors";
 import { meQuery } from "./queries";
+import { TelegramPanel } from "./TelegramPanel";
 
 type Me = Schemas["MeOut"];
 
-/** `/family/account`: имя, телефон, язык (кабинета и сообщений Telegram), выход. */
+/** `/family/account`: имя, телефон, язык (кабинета и сообщений Telegram), Telegram, выход. */
 export function AccountPage() {
   const { t } = useTranslation();
   const { signOut } = useAuth();
@@ -106,7 +107,7 @@ function AccountForm({ me }: { me: Me }) {
           )}
         </div>
       </form>
-      <p className="text-ink-muted">{t(me.telegram_linked ? "family.account.telegramLinked" : "family.account.telegramNotLinked")}</p>
+      <TelegramPanel linked={me.telegram_linked} />
     </div>
   );
 }

@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import dev, device, device_sessions, internal, public
+from app.api import dev, device, device_sessions, internal, public, telegram
 from app.api.deps import UserRateLimiter
 from app.api.family import (
     account,
@@ -37,7 +37,8 @@ from app.ml.digits import load_recognizer
 from app.security import TokenVerifier
 from app.services.scheduler import run_periodically
 from app.services.storage import create_storage
-from app.services.telegram import create_sender
+from app.services.telegram import BotApi, TelegramApiError, create_sender
+from app.services.telegram_bot import run_polling
 
 API_PREFIX = "/api"
 logger = logging.getLogger(__name__)
@@ -48,11 +49,33 @@ def _without_invite_tokens(record: logging.LogRecord) -> bool:
     return f"{API_PREFIX}/invites/" not in record.getMessage()
 
 
+async def _start_bot(app: FastAPI, settings: Settings) -> asyncio.Task[None] | None:
+    """webhook — `setWebhook` с секретом; polling — фоновый `getUpdates` (ТЗ 8.8.1). Сбой не мешает старту."""
+    api = app.state.telegram
+    if not isinstance(api, BotApi):
+        return None
+    if settings.TELEGRAM_MODE == "polling":
+        return asyncio.create_task(
+            run_polling(api, app.state.sessionmaker, api, frontend_url=settings.PUBLIC_FRONTEND_URL)
+        )
+    if not settings.TELEGRAM_WEBHOOK_SECRET:
+        logger.error("TELEGRAM_WEBHOOK_SECRET_MISSING, webhook not set")
+        return None
+    url = f"{settings.PUBLIC_BACKEND_URL.rstrip('/')}{API_PREFIX}/telegram/webhook"
+    try:
+        await api.set_webhook(url, settings.TELEGRAM_WEBHOOK_SECRET)
+    except TelegramApiError as exc:
+        logger.warning("TELEGRAM_SET_WEBHOOK_FAILED %s", exc)
+    return None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.LOG_LEVEL)
     for logger_name in ("uvicorn.access", "uvicorn.asgi"):
         logging.getLogger(logger_name).addFilter(_without_invite_tokens)
+    # httpx пишет URL запроса на INFO, а в URL Bot API — токен бота.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -79,14 +102,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         storage=app.state.storage,
                     )
                 )
+            bot = await _start_bot(app, settings)
             try:
                 yield
             finally:
-                if scheduler is not None:
-                    scheduler.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await scheduler
+                for task in (scheduler, bot):
+                    if task is not None:
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
         finally:
+            if isinstance(app.state.telegram, BotApi):
+                await app.state.telegram.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -138,6 +165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(reminders.router, prefix=API_PREFIX)
     app.include_router(internal.router, prefix=API_PREFIX)
+    app.include_router(telegram.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
     return app

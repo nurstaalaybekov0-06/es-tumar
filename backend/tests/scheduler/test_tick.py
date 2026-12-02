@@ -343,6 +343,8 @@ async def test_rolled_back_daily_job_does_not_send_and_other_recipient_runs(
 async def test_cleanup_old_pings_and_expired_codes(env: Env) -> None:
     rid = await env.recipient()
     await code_for(env.c, rid, OWNER)
+    # Срок кода — от даты теста, а не от реальных часов: иначе тест зависит от сегодняшнего дня.
+    await sql(env.url, "update pairing_codes set expires_at = :t", t=local(1, "07:15"))
     for age in (8, 6):
         await sql(
             env.url,
