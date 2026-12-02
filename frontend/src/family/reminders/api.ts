@@ -1,5 +1,5 @@
 /** Напоминания в кабинете: запросы к API (ТЗ 8.7.1, 8.7.5, 10.3). */
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { api, type Schemas } from "@/api/client";
 import { overviewKey } from "@/family/recipient/useRecipientData";
@@ -68,10 +68,8 @@ export function reminderEventsQuery(rid: string) {
   });
 }
 
-export async function saveReminder(rid: string, id: string | null, body: ReturnType<typeof toBody>): Promise<Reminder> {
-  const { data, error, response } = id
-    ? await api.PATCH("/api/reminders/{reminder_id}", { params: { path: { reminder_id: id } }, body })
-    : await api.POST("/api/recipients/{rid}/reminders", { params: { path: { rid } }, body });
+export async function createReminder(rid: string, body: ReturnType<typeof toBody>): Promise<Reminder> {
+  const { data, error, response } = await api.POST("/api/recipients/{rid}/reminders", { params: { path: { rid } }, body });
   if (error || !data) throw failure(response, error);
   return data;
 }
@@ -110,6 +108,29 @@ export async function deleteReminder(id: string): Promise<void> {
   if (error || !response.ok) throw failure(response, error);
 }
 
+export async function refreshAfterReminderChange(client: QueryClient, rid: string, change: Reminder | { deletedId: string }) {
+  const keys = [remindersKey(rid), reminderEventsKey(rid), overviewKey(rid)];
+  await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
+  if ("deletedId" in change) {
+    const { deletedId } = change;
+    const eventIds = new Set(client.getQueryData<ReminderEvents>(reminderEventsKey(rid))?.events
+      .filter((event) => event.reminder_id === deletedId).map((event) => event.id));
+    client.setQueryData<Reminder[]>(remindersKey(rid), (list) => list?.filter((reminder) => reminder.id !== deletedId));
+    client.setQueryData<ReminderEvents>(reminderEventsKey(rid), (view) =>
+      view && { ...view, events: view.events.filter((event) => event.reminder_id !== deletedId) },
+    );
+    client.setQueriesData<Overview>({ queryKey: overviewKey(rid) }, (view) =>
+      view && { ...view, medication: { ...view.medication, today: view.medication.today.filter((event) => !eventIds.has(event.id)) } },
+    );
+  } else {
+    client.setQueryData<Reminder[]>(remindersKey(rid), (list) => [
+      ...(list ?? []).filter((reminder) => reminder.id !== change.id),
+      change,
+    ].sort((a, b) => Number(b.active) - Number(a.active) || (a.times[0] ?? "").localeCompare(b.times[0] ?? "") || a.created_at.localeCompare(b.created_at)));
+  }
+  await Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
+}
+
 /** Можно ли отметить вручную: не отмечено и уже наступило (или наступит в ближайший час). */
 export function canConfirm(event: { status: ReminderEvent["status"]; scheduled_for: string }, now: number = Date.now()): boolean {
   return event.status !== "confirmed" && new Date(event.scheduled_for).getTime() <= now + CONFIRM_AHEAD_MS;
@@ -127,6 +148,10 @@ export function useConfirmEvent(rid: string) {
       return data;
     },
     onSuccess: async (event) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: reminderEventsKey(rid) }),
+        queryClient.cancelQueries({ queryKey: overviewKey(rid) }),
+      ]);
       queryClient.setQueriesData<ReminderEvents>({ queryKey: reminderEventsKey(rid) }, (view) =>
         view && { ...view, events: view.events.map((e) => (e.id === event.id ? event : e)) },
       );

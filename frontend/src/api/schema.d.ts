@@ -2158,6 +2158,8 @@ export interface components {
             display_name: string;
             /** Full Name */
             full_name: string;
+            /** Timezone */
+            timezone: string;
             /**
              * Support Level
              * @enum {string}

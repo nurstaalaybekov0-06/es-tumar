@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ type Overview = Schemas["OverviewOut"];
 function overview(over: Partial<Overview> = {}, index: Partial<Overview["index"]> = {}): Overview {
   return {
     recipient: {
-      id: "r1", display_name: "Апа", full_name: "Бурул Демо", support_level: "independent", role: "owner",
+      id: "r1", display_name: "Апа", full_name: "Бурул Демо", timezone: "Asia/Bishkek", support_level: "independent", role: "owner",
       last_seen_at: new Date(Date.now() - 12 * 60_000).toISOString(), active_devices: 1, last_location_at: null,
       checkin_enabled: true, last_checkin_at: null, checked_in_today: false,
     },
@@ -62,8 +62,12 @@ function show(data: Overview) {
 
 beforeEach(async () => {
   await i18n.changeLanguage("ru");
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-02T06:00:00Z") });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
   it("карточка «Сигналы» — первая и ведёт в «Что делать дальше»", async () => {
@@ -164,6 +168,25 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
     expect(regions[1]).toBe(screen.getByRole("region", { name: "Сигналы" }));
     expect(within(regions[0]!).getByRole("button", { name: /^Отметить вручную/ })).toBeInTheDocument();
     expect(screen.getAllByRole("region", { name: "Лекарства сегодня" })).toHaveLength(1);
+  });
+
+  it("показывает время близкого и открывает ручную отметку ровно за час без перехода на страницу заново", () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: new Date("2026-12-02T06:00:59Z") });
+    const data = overview({
+      medication: {
+        today: [{ id: "e1", title: "Таблетки", scheduled_for: "2026-12-02T07:01:00Z", status: "pending" }],
+        adherence_7d: null,
+        adherence_30d: null,
+      },
+    });
+    data.recipient.timezone = "Asia/Kolkata";
+    show(data);
+    const meds = within(screen.getByRole("region", { name: "Лекарства сегодня" }));
+    expect(meds.getByText("12:31 — Таблетки")).toBeInTheDocument();
+    expect(meds.queryByRole("button", { name: /^Отметить вручную/ })).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(meds.getByRole("button", { name: "Отметить вручную: 12:31, Таблетки" })).toBeInTheDocument();
   });
 
   it("обзор загружает имя из общего ответа, а просьбу можно повторить после сбоя", async () => {

@@ -77,6 +77,18 @@ describe("умолчания и проверка формы", () => {
     // У других типов препараты не проверяются: при сохранении они отбрасываются.
     expect(validate({ ...base, kind: "meal", drugs: [drugRow("", "5 мг")] })).toEqual({});
   });
+
+  it("границы API для календаря и текста, включая символы вне BMP", () => {
+    const base = { ...emptyForm(), title: "💊".repeat(80), times: ["08:00"] };
+    expect(validate(base)).toEqual({});
+    expect(validate({ ...base, title: `${base.title}💊` }).title).toBe("tooLong");
+    expect(validate({ ...base, doseNote: "\0" }).doseNote).toBe("invalid");
+    expect(validate({ ...base, drugs: [drugRow("Препарат", "5\0 мг")] }).drugs).toBe("invalid");
+    expect(validate({ ...base, times: ["8:00"] }).times).toBe("invalid");
+    expect(validate({ ...base, times: Array.from({ length: 13 }, () => "08:00") }).times).toBe("tooMany");
+    expect(validate({ ...base, days: [1, 7, 8] }).days).toBe("invalid");
+    expect(validate({ ...base, days: [1, 7, 2.5] }).days).toBe("invalid");
+  });
 });
 
 describe("тело запроса", () => {

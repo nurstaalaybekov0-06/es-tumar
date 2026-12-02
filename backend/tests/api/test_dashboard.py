@@ -497,6 +497,7 @@ async def test_request_test(env) -> None:
 
 async def test_medication_today_and_adherence(env) -> None:
     c, url, rid, _ = env
+    await sql(url, "update care_recipients set timezone = 'Asia/Bishkek' where id = :r", r=rid)
     reminder = (
         await sql(
             url,
@@ -515,8 +516,21 @@ async def test_medication_today_and_adherence(env) -> None:
     await sql(url, event, m=reminder, r=rid, t=local_midnight, s="confirmed")
     for days_ago, status in ((2, "confirmed"), (3, "missed"), (10, "missed"), (12, "missed")):
         await sql(url, event, m=reminder, r=rid, t=now - timedelta(days=days_ago), s=status)
-    medication = (await get(c, f"/recipients/{rid}/overview"))["medication"]
-    assert [e["title"] for e in medication["today"]] == ["Эналаприл"]
+    optional = (
+        await sql(
+            url,
+            "insert into reminders (recipient_id, kind, title, times, requires_confirmation, created_by) "
+            "values (:r, 'medication', 'Витамины', array['08:00'], false, :u) returning id",
+            r=rid,
+            u=OWNER,
+        )
+    )[0][0]
+    await sql(url, event, m=optional, r=rid, t=local_midnight + timedelta(minutes=1), s="confirmed")
+    await sql(url, event, m=optional, r=rid, t=now - timedelta(days=4), s="confirmed")
+    overview = await get(c, f"/recipients/{rid}/overview")
+    assert overview["recipient"]["timezone"] == "Asia/Bishkek"
+    medication = overview["medication"]
+    assert [e["title"] for e in medication["today"]] == ["Эналаприл", "Витамины"]
     assert medication["adherence_7d"] == 67 and medication["adherence_30d"] == 40
 
 

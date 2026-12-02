@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, CareRecipient, Reminder, ReminderEvent
+from app.schemas.reminders import ReminderKind
 from app.services.telegram import Outgoing
 
 HORIZON_DAYS = 2  # события на сегодня и завтра в поясе подопечного (ТЗ 8.7.3, шаг 1)
@@ -142,7 +143,7 @@ def _percent(part: int, total: int) -> int | None:
 
 
 async def adherence(
-    session: AsyncSession, recipient_id: uuid.UUID, now: datetime
+    session: AsyncSession, recipient_id: uuid.UUID, now: datetime, *, kind: ReminderKind | None = None
 ) -> tuple[int | None, int | None]:
     """Соблюдение режима за 7 и 30 дней (ТЗ 8.7.5).
 
@@ -150,21 +151,22 @@ async def adherence(
     """
     week = ReminderEvent.scheduled_for >= now - timedelta(days=7)
     confirmed = ReminderEvent.status == "confirmed"
-    row = (
-        await session.execute(
-            select(
-                func.count().filter(week, confirmed),
-                func.count().filter(week),
-                func.count().filter(confirmed),
-                func.count(),
-            )
-            .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
-            .where(
-                ReminderEvent.recipient_id == recipient_id,
-                Reminder.requires_confirmation.is_(True),
-                ReminderEvent.status.in_(ADHERENCE_STATUSES),
-                ReminderEvent.scheduled_for.between(now - timedelta(days=30), now),
-            )
+    query = (
+        select(
+            func.count().filter(week, confirmed),
+            func.count().filter(week),
+            func.count().filter(confirmed),
+            func.count(),
         )
-    ).one()
+        .join(Reminder, Reminder.id == ReminderEvent.reminder_id)
+        .where(
+            ReminderEvent.recipient_id == recipient_id,
+            Reminder.requires_confirmation.is_(True),
+            ReminderEvent.status.in_(ADHERENCE_STATUSES),
+            ReminderEvent.scheduled_for.between(now - timedelta(days=30), now),
+        )
+    )
+    if kind is not None:
+        query = query.where(Reminder.kind == kind)
+    row = (await session.execute(query)).one()
     return _percent(row[0], row[1]), _percent(row[2], row[3])

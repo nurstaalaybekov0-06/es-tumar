@@ -43,6 +43,14 @@ describe("история за 14 дней в поясе близкого", () =>
     expect(byDay.get("2026-12-01")?.map((e) => e.id)).toEqual(["c"]);
   });
 
+  it("порядок событий не зависит от смещения в ISO-строке", () => {
+    const events = [
+      event("later", "2026-12-02T02:30:00Z"),
+      event("earlier", "2026-12-02T08:00:00+06:00"),
+    ];
+    expect(groupByDay(events, "Asia/Bishkek").get("2026-12-02")?.map((e) => e.id)).toEqual(["earlier", "later"]);
+  });
+
   it("сводка дня по статусам", () => {
     expect(countByStatus([event("a", "x"), event("b", "x", "missed"), event("c", "x")])).toEqual([["confirmed", 2], ["missed", 1]]);
   });
