@@ -8,6 +8,7 @@ import { formatAgo } from "@/lib/time";
 import { Button, ButtonLink } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 
+import { canConfirm, useConfirmEvent } from "../reminders/api";
 import { JournalQuickAdd } from "../observations/JournalQuickAdd";
 import { AlertRow } from "./AlertRow";
 import { clockTone, domainTone, indexTone, signalTone, TONE_CLASS } from "./levels";
@@ -52,6 +53,9 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
         {` · ${r.last_location_at ? t("family.overview.locationAt", { time: formatAgo(new Date(r.last_location_at), i18n.language) }) : t("family.overview.locationNone")}`}
       </p>
 
+      {/* «Под присмотром»: лекарство часто даёт ухаживающий — «Отметить вручную» на первом экране (ТЗ 8.16.2). */}
+      {supervised && <MedicationCard data={data} rid={rid} />}
+
       <SignalsCard signals={data.signals} rid={rid} />
 
       {unread.length > 0 && (
@@ -90,7 +94,7 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
             <ObservationsCard data={data} rid={rid} />
           </>
         )}
-        <MedicationCard data={data} />
+        {!supervised && <MedicationCard data={data} rid={rid} />}
         {r.checkin_enabled && (
           <Card title={t("family.overview.checkinTitle")}>
             <p className={r.checked_in_today ? "font-semibold text-primary" : ""}>
@@ -334,30 +338,49 @@ function ObservationsCard({ data, rid }: { data: Overview; rid: string }) {
   );
 }
 
-function MedicationCard({ data }: { data: Overview }) {
+function MedicationCard({ data, rid }: { data: Overview; rid: string }) {
   const { t, i18n } = useTranslation();
+  const confirm = useConfirmEvent(rid);
   const time = new Intl.DateTimeFormat(i18n.language === "ky" ? "ky-KG" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
   const pct = (v: number | null) => (v == null ? t("family.overview.noData") : `${v}%`);
   const meds = data.medication;
   return (
-    <Card title={t("family.overview.medsTitle")}>
+    <Card title={t("family.overview.medsTitle")} titleId="meds-title">
       {meds.today.length === 0 ? (
         <p className="text-ink-muted">{t("family.overview.medsNone")}</p>
       ) : (
-        <ul className="flex flex-col gap-1">
-          {meds.today.map((e) => (
-            <li key={e.id} className="flex justify-between gap-3">
-              <span className="min-w-0 wrap-anywhere">
-                {time.format(new Date(e.scheduled_for))} — {e.title}
-              </span>
-              <span className={cn("text-end font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
-                {t(`family.overview.medStatus.${e.status}`)}
-              </span>
-            </li>
-          ))}
+        <ul className="flex flex-col divide-y divide-line">
+          {meds.today.map((e) => {
+            const at = time.format(new Date(e.scheduled_for));
+            return (
+              <li key={e.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-1.5">
+                <span className="min-w-0 wrap-anywhere">
+                  {at} — {e.title}
+                  <span className={cn("ms-2 font-semibold", e.status === "confirmed" ? "text-primary" : e.status === "missed" ? "text-level-notable-fg" : "text-ink-muted")}>
+                    {t(`family.overview.medStatus.${e.status}`)}
+                  </span>
+                </span>
+                {canConfirm(e) && (
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    disabled={confirm.isPending && confirm.variables === e.id}
+                    aria-label={t("family.overview.medsConfirmLabel", { time: at, title: e.title })}
+                    onClick={() => confirm.mutate(e.id)}
+                  >
+                    {t("family.overview.medsConfirm")}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
+      {confirm.isError && <p role="alert" className="rounded-sm bg-apricot-soft px-2 py-1 text-sm font-semibold">{t("family.overview.medsConfirmError")}</p>}
       <p className="text-sm text-ink-muted">{t("family.overview.adherence", { week: pct(meds.adherence_7d), month: pct(meds.adherence_30d) })}</p>
+      <Link to={`/family/${rid}/reminders`} className="w-fit rounded-sm font-semibold text-lake underline underline-offset-4 hover:text-ink">
+        {t("family.overview.medsAll")}
+      </Link>
     </Card>
   );
 }

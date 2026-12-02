@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +116,54 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
     expect(screen.getAllByRole("region")[0]).toBe(signals);
     expect(signals.querySelector(".bg-danger-hover")).not.toBeNull();
     expect(screen.getByRole("region", { name: "Новые тревоги" }).querySelector(".bg-danger, .bg-danger-hover")).toBeNull();
+  });
+
+  it("«Отметить вручную» — только у наступивших неотмеченных лекарств; после отметки — «принято»", async () => {
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    let today: Overview["medication"]["today"] = [
+      { id: "e1", title: "Утренние таблетки", scheduled_for: at(-40), status: "missed" },
+      { id: "e2", title: "Обеденные", scheduled_for: at(-10), status: "confirmed" },
+      { id: "e3", title: "Вечерние", scheduled_for: at(180), status: "pending" },
+    ];
+    const fetcher = vi.fn(async (request: Request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/reminder-events/e1/confirm") {
+        today = today.map((e) => (e.id === "e1" ? { ...e, status: "confirmed" } : e));
+        return Response.json({
+          id: "e1", reminder_id: "m1", kind: "medication", title: "Утренние таблетки", scheduled_for: at(-40), status: "confirmed",
+          notified_at: null, snoozed_until: null, confirmed_at: at(0), confirmed_by: "family", escalated_at: null, late: false,
+        });
+      }
+      if (pathname === "/api/recipients/r1/overview") return Response.json(overview({ medication: { today, adherence_7d: 71, adherence_30d: 74 } }));
+      throw new Error(`Unexpected request: ${pathname}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const router = createMemoryRouter([{ path: "/family/:rid", element: <RecipientLayout />, children: [{ index: true, element: <OverviewPage /> }] }], { initialEntries: ["/family/r1"] });
+    render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+    const meds = await screen.findByRole("region", { name: "Лекарства сегодня" });
+    const buttons = within(meds).getAllByRole("button", { name: /^Отметить вручную/ });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveAccessibleName(/Утренние таблетки$/);
+    expect(within(meds).getByRole("link", { name: "Все напоминания" })).toHaveAttribute("href", "/family/r1/reminders");
+    await userEvent.setup().click(buttons[0]!);
+    await waitFor(() => expect(within(meds).queryByRole("button", { name: /^Отметить вручную/ })).not.toBeInTheDocument());
+    expect(within(meds).getAllByText("принято")).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([r]) => new URL((r as Request).url).pathname === "/api/reminder-events/e1/confirm")).toHaveLength(1);
+  });
+
+  it("«Под присмотром» — лекарства с «Отметить вручную» на первом экране, выше «Сигналов»", () => {
+    const data = overview({
+      next_check_in_days: null,
+      medication: { today: [{ id: "e1", title: "Утренние таблетки", scheduled_for: new Date(Date.now() - 5 * 60_000).toISOString(), status: "notified" }], adherence_7d: null, adherence_30d: null },
+    });
+    data.recipient.support_level = "supervised";
+    show(data);
+    const regions = screen.getAllByRole("region");
+    expect(regions[0]).toBe(screen.getByRole("region", { name: "Лекарства сегодня" }));
+    expect(regions[1]).toBe(screen.getByRole("region", { name: "Сигналы" }));
+    expect(within(regions[0]!).getByRole("button", { name: /^Отметить вручную/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("region", { name: "Лекарства сегодня" })).toHaveLength(1);
   });
 
   it("обзор загружает имя из общего ответа, а просьбу можно повторить после сбоя", async () => {

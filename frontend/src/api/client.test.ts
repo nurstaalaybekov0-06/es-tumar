@@ -67,6 +67,9 @@ describe("API-клиент кабинета: JWT и 401 (ТЗ 4.1)", () => {
   it("отличает семейные маршруты от публичных, устройства и служебных", () => {
     expect(isFamilyRequest("/api/recipients/1/overview")).toBe(true);
     expect(isFamilyRequest("/api/telegram/link-token")).toBe(true);
+    expect(isFamilyRequest("/api/reminders/1/photo")).toBe(true);
+    expect(isFamilyRequest("/api/reminder-events/1/confirm")).toBe(true);
+    expect(isFamilyRequest("/api/device/reminder-events/1/confirm")).toBe(false);
     expect(isFamilyRequest("/api/public/clock/score")).toBe(false);
     expect(isFamilyRequest("/api/device/me")).toBe(false);
     expect(isFamilyRequest("/api/internal/tick")).toBe(false);

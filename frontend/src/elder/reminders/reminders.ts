@@ -20,13 +20,7 @@ export const MAX_PLAYS = 3;
 export const CONFIRM_AHEAD_MS = 60 * 60_000;
 const SNOOZE_REQUEST_MS = 15_000;
 
-export const KIND_ICONS: Record<ReminderKind, string> = {
-  medication: "💊",
-  meal: "🍲",
-  water: "💧",
-  gas: "🔥",
-  custom: "🔔",
-};
+export { KIND_ICONS } from "@/lib/reminderKinds";
 
 export const todayKey = ["device", "today"] as const;
 
