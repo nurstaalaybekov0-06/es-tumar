@@ -4,11 +4,12 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Schemas } from "@/api/client";
 
 import type { WellbeingContext } from "../check/WellbeingCheck";
+import { useDeviceSession } from "../useDeviceMe";
 
 import { finishSession, startSession } from "./api";
 import { stepsReport } from "./steps";
 
-type SaveResult = (sessionId: string) => Promise<void | "skipped">;
+type SaveResult = (sessionId: string, token: string) => Promise<void | "skipped" | "queued">;
 
 class SessionRun {
   private startRequest: Promise<string> | undefined;
@@ -18,15 +19,18 @@ class SessionRun {
   private skipped = new Set<string>();
   private failed = new Map<string, SaveResult>();
   private pending: Promise<void>[] = [];
+  private queuedResults = false;
 
   constructor(
     private readonly kind: "daily" | "screening",
+    private readonly token: string | null,
     private readonly refreshMe: () => void,
   ) {}
 
   start = async (context: Schemas["SessionContext"], assisted: boolean): Promise<boolean> => {
     if (this.startRequest || this.closing) return false;
-    this.startRequest = startSession({ kind: this.kind, context, assisted }).then((id) => {
+    if (!this.token) throw new Error("session-device");
+    this.startRequest = startSession({ kind: this.kind, context, assisted }, this.token).then((id) => {
       this.completed.add("wellbeing");
       return id;
     });
@@ -41,7 +45,10 @@ class SessionRun {
 
   private async save(step: string, write: SaveResult, id: Promise<string>) {
     try {
-      if ((await write(await id)) === "skipped") this.skipped.add(step);
+      if (!this.token) throw new Error("session-device");
+      const result = await write(await id, this.token);
+      if (result === "skipped") this.skipped.add(step);
+      if (result === "queued") this.queuedResults = true;
       this.failed.delete(step);
     } catch {
       this.failed.set(step, write);
@@ -51,7 +58,7 @@ class SessionRun {
   complete = (step: string, write?: SaveResult): boolean => {
     if (this.closing || this.completed.has(step) || !this.startRequest) return false;
     this.completed.add(step);
-    if (write) this.pending.push(this.save(step, write, this.startRequest));
+    if (write) this.queueSave(step, write, this.startRequest);
     return true;
   };
 
@@ -64,19 +71,24 @@ class SessionRun {
     return this.finishRequest;
   };
 
+  private queueSave(step: string, write: SaveResult, id: Promise<string>) {
+    const previous = this.kind === "screening" ? this.pending.at(-1) : undefined;
+    this.pending.push(previous ? previous.then(() => this.save(step, write, id)) : this.save(step, write, id));
+  }
+
   private async close(id: Promise<string>, steps: readonly string[], extra: readonly string[]) {
     try {
       // Если повторили сохранение после ошибки, сначала повторяем только записи с ошибкой.
       if (this.kind === "screening" && this.pending.length === 0) {
-        for (const [step, write] of this.failed) this.pending.push(this.save(step, write, id));
+        for (const [step, write] of this.failed) this.queueSave(step, write, id);
       }
       await Promise.all(this.pending);
       this.pending = [];
       if (this.kind === "screening" && this.failed.size) throw new Error("screening-results");
       const sessionId = await id.catch(() => null);
-      if (sessionId) {
+      if (sessionId && this.token) {
         const failed = new Set([...this.failed.keys(), ...this.skipped]);
-        await finishSession(sessionId, stepsReport(steps, this.completed, { extra, failed }));
+        await finishSession(sessionId, stepsReport(steps, this.completed, { extra, failed }), this.token, this.queuedResults);
         this.refreshMe();
       }
     } catch (error) {
@@ -90,8 +102,9 @@ class SessionRun {
 /** Одна сессия и очередь отправок, которая может завершить запись после перехода на другой экран. */
 export function useSessionRun(kind: "daily" | "screening") {
   const queryClient = useQueryClient();
+  const { token } = useDeviceSession();
   const [run] = useState(() => new SessionRun(
-    kind, () => void queryClient.invalidateQueries({ queryKey: ["device", "me"] }),
+    kind, token, () => void queryClient.invalidateQueries({ queryKey: ["device", "me"] }),
   ));
   return run;
 }

@@ -17,7 +17,10 @@ export function ElderShell() {
     const unsubscribe = deviceToken.subscribe(() => {
       const next = deviceToken.read();
       if (next === current) return;
+      const previous = current;
       current = next;
+      if (previous) void outbox().discard(previous).catch(() => undefined);
+      if (next) void outbox().flush().catch(() => undefined);
       queryClient.removeQueries({ queryKey: ["device"] });
     });
     return () => {
@@ -26,7 +29,9 @@ export function ElderShell() {
     };
   }, [queryClient]);
   // Outbox: повтор отложенных отправок при появлении сети и раз в минуту (ТЗ 5.4).
-  useEffect(() => outbox().start(), []);
+  useEffect(() => outbox().start(window, () => {
+    void queryClient.invalidateQueries({ queryKey: ["device"] });
+  }), [queryClient]);
   useEffect(() => {
     function detach() {
       window.removeEventListener("touchend", unlock, true);

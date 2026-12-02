@@ -1,18 +1,19 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
 
-import type { Language } from "@/i18n";
 import { playReminder, stopReminder } from "@/lib/reminderSound";
+import { unlockAudio } from "@/lib/voice";
 
 import { ElderLayout } from "../ElderLayout";
+import { unlockTone } from "../games/tone";
 import { localClock, safeTimeZone } from "../home/time";
 import { BigButton } from "../ui/BigButton";
-import { useDeviceMe } from "../useDeviceMe";
+import { useDeviceMe, useDeviceSession } from "../useDeviceMe";
 import {
+  canConfirm,
   confirmLabelKey,
-  confirmReminder,
   dismissed,
   DISMISS_MS,
   genderContext,
@@ -21,28 +22,27 @@ import {
   type ReminderEvent,
   REPEAT_MS,
   snoozeReminder,
-  todayQuery,
+  todayKey,
+  useConfirmReminder,
+  useReminderClock,
+  useToday,
 } from "./reminders";
 
 const THANKS_MS = 2_000;
 
-/** `/app/reminder/:eventId` — экран напоминания (ТЗ 8.7.4). */
 export function ReminderPage() {
-  const { eventId = "" } = useParams();
+  const { eventId } = useParams();
   const { t } = useTranslation();
-  const today = useQuery(todayQuery);
+  const today = useToday();
   const { refetch } = today;
-  // Событие могло появиться только что (демо-кнопка, push) — обновить список при открытии.
-  useEffect(() => {
-    void refetch();
-  }, [eventId, refetch]);
+  useEffect(() => { void refetch(); }, [eventId, refetch]);
   const me = useDeviceMe();
-  const event = today.data?.events.find((e) => e.id === eventId);
-  if (!event) {
+  const event = today.events?.find((candidate) => candidate.id === eventId);
+  if (!event || today.readingMarks) {
     return (
       <ElderLayout>
         <p role="status" className="text-center text-elder-lg">
-          {today.isFetching ? t("common.loading") : t("elder.error")}
+          {today.isFetching || today.readingMarks ? t("common.loading") : t("elder.error")}
         </p>
       </ElderLayout>
     );
@@ -53,69 +53,86 @@ export function ReminderPage() {
       event={event}
       gender={genderContext(me.data?.grammatical_gender ?? null)}
       zone={safeTimeZone(me.data?.timezone)}
+      skew={today.skew}
     />
   );
 }
 
-export function ReminderScreen({ event, gender, zone }: {
+export function ReminderScreen({ event, gender, zone, skew = 0 }: {
   event: ReminderEvent;
   gender: "male" | "female" | undefined;
   zone: string;
+  skew?: number;
 }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [phase, setPhase] = useState<"ask" | "thanks">("ask");
+  const { token } = useDeviceSession();
+  const mark = useConfirmReminder();
+  const [thanks, setThanks] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
   const answered = useRef(false);
+  const now = useReminderClock() + skew;
   const open = event.status === "pending" || event.status === "notified";
-  const lang = (i18n.language === "ky" ? "ky" : "ru") as Language;
-  const spoken = [event.title, event.dose_note].filter(Boolean).join(". ");
+  const due = open && Date.parse(event.scheduled_for) <= now
+    && (!event.snoozed_until || Date.parse(event.snoozed_until) <= now);
 
+  async function play() {
+    const result = await playReminder({
+      voiceUrl: event.voice_url,
+      kind: event.kind,
+      text: [event.title, event.dose_note].filter(Boolean).join(". "),
+      lang: i18n.language === "ky" ? "ky" : "ru",
+    });
+    if (result) setNeedsGesture(result === "unavailable");
+  }
+  const autoPlay = useEffectEvent(play);
   useEffect(() => {
-    if (!open || phase !== "ask") return;
+    if (!due || thanks) return;
     let plays = 0;
-    const play = () => {
+    let timer: number;
+    const repeat = () => {
+      if (answered.current) return;
+      void autoPlay();
       plays += 1;
-      void playReminder({ voiceUrl: event.voice_url, kind: event.kind, text: spoken, lang });
+      if (plays < MAX_PLAYS) timer = window.setTimeout(repeat, REPEAT_MS);
     };
-    play();
-    const timer = window.setInterval(() => {
-      if (plays >= MAX_PLAYS) window.clearInterval(timer);
-      else play();
-    }, REPEAT_MS);
+    repeat();
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       stopReminder();
     };
-  }, [event.id, event.kind, event.voice_url, lang, open, phase, spoken]);
+  }, [due, event.id, thanks]);
 
-  // Ушли «Домой» без ответа — наблюдатель не вернёт экран сразу же.
-  useEffect(
-    () => () => {
-      if (!answered.current) dismissed.set(event.id, Date.now() + DISMISS_MS);
-    },
-    [event.id],
-  );
+  useLayoutEffect(() => () => {
+    if (!answered.current) dismissed.set(event.id, Date.now() + DISMISS_MS);
+  }, [event.id]);
+  useEffect(() => {
+    if (!thanks) return;
+    const timer = window.setTimeout(() => { void navigate("/app", { replace: true }); }, THANKS_MS);
+    return () => window.clearTimeout(timer);
+  }, [navigate, thanks]);
 
-  async function confirm() {
-    answered.current = true;
-    setPhase("thanks");
-    stopReminder();
-    await confirmReminder(event.id);
-    void queryClient.invalidateQueries({ queryKey: todayQuery.queryKey });
-    window.setTimeout(() => navigate("/app", { replace: true }), THANKS_MS);
-  }
-
-  async function later() {
+  function confirm() {
+    if (answered.current) return;
     answered.current = true;
     stopReminder();
-    // Без сети «Позже» действует хотя бы на этом телефоне.
-    if (!(await snoozeReminder(event.id))) dismissed.set(event.id, Date.now() + DISMISS_MS);
-    void queryClient.invalidateQueries({ queryKey: todayQuery.queryKey });
-    navigate("/app", { replace: true });
+    setThanks(true);
+    mark(event.id, skew);
   }
 
-  if (phase === "thanks") {
+  function later() {
+    if (answered.current) return;
+    answered.current = true;
+    stopReminder();
+    dismissed.set(event.id, Date.now() + DISMISS_MS);
+    void snoozeReminder(event.id, token)
+      .then(() => queryClient.invalidateQueries({ queryKey: todayKey }))
+      .catch(() => undefined);
+    void navigate("/app", { replace: true });
+  }
+
+  if (thanks) {
     return (
       <ElderLayout>
         <p role="status" className="py-16 text-center text-elder-hero font-semibold text-primary">
@@ -125,40 +142,42 @@ export function ReminderScreen({ event, gender, zone }: {
     );
   }
 
-  const at = localClock(new Date(event.scheduled_for), zone).text;
+  const confirmedText = event.confirmed_at
+    ? t(event.markedOnPhone ? "reminders.doneLocal" : "reminders.done", {
+      time: localClock(new Date(event.confirmed_at), zone).text,
+    })
+    : t("reminders.marked");
+
   return (
     <ElderLayout>
       <section aria-labelledby="reminder-title" className="flex flex-col items-center gap-4 text-center">
         <span aria-hidden="true" className="text-[96px] leading-none">{KIND_ICONS[event.kind]}</span>
-        <p className="text-elder-lg tabular-nums">{at}</p>
+        <p className="text-elder-lg tabular-nums">{localClock(new Date(event.scheduled_for), zone).text}</p>
         <h1 id="reminder-title" className="text-elder-h font-semibold wrap-anywhere">{event.title}</h1>
         {event.dose_note && <p className="text-elder-lg wrap-anywhere">{event.dose_note}</p>}
         {event.photo_url && (
           <img src={event.photo_url} alt={event.title} className="max-h-64 w-auto rounded-lg border-2 border-line object-contain" />
         )}
       </section>
-      {open ? (
-        <div className="flex flex-col gap-4">
-          <BigButton size="large" onClick={() => void confirm()}>
-            {t(confirmLabelKey(event.kind), { context: gender })} ✓
-          </BigButton>
-          <BigButton variant="neutral" onClick={() => void later()}>
-            {t("reminders.later")}
-          </BigButton>
-        </div>
-      ) : (
-        <>
-          <p role="status" className="text-center text-elder-lg font-semibold">
-            {event.status === "confirmed" && event.confirmed_at
-              ? t("reminders.done", { time: localClock(new Date(event.confirmed_at), zone).text })
-              : t("reminders.missed")}
-          </p>
-          {event.status !== "confirmed" && (
-            <BigButton size="large" onClick={() => void confirm()}>
-              {t(confirmLabelKey(event.kind), { context: gender })} ✓
-            </BigButton>
-          )}
-        </>
+      {!open && (
+        <p role="status" className="text-center text-elder-lg font-semibold">
+          {event.status === "confirmed" ? confirmedText : t("reminders.missed")}
+        </p>
+      )}
+      {canConfirm(event, now) && (
+        <BigButton size="large" onClick={confirm}>
+          {t(confirmLabelKey(event.kind), { context: gender })} ✓
+        </BigButton>
+      )}
+      {open && <BigButton variant="neutral" onClick={later}>{t("reminders.later")}</BigButton>}
+      {due && needsGesture && (
+        <BigButton variant="neutral" onClick={() => {
+          unlockAudio();
+          unlockTone();
+          void play();
+        }}>
+          {t("reminders.listen")}
+        </BigButton>
       )}
     </ElderLayout>
   );

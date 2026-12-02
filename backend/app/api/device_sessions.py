@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -36,7 +37,7 @@ from app.services.sessions import (
     session_block_code,
 )
 from app.services.signal_store import refresh_signals
-from app.services.telegram import deliver
+from app.services.telegram import deliver, is_delayed
 
 router = APIRouter(
     prefix="/device",
@@ -156,7 +157,6 @@ async def save_game(
 ) -> GameResultOut:
     """Результат игры; в индекс идёт только первая попытка игры за местный день (ТЗ 8.4)."""
     recipient = await _lock_recipient(session, device)
-    await _check_result_session(session, recipient, body.session_id, screening=body.game in SCREENING_GAMES)
     now = datetime.now(UTC)
     _check_device_times(recipient, now, body.started_at, body.finished_at, body.client_ts)
     day = local_day(body.started_at, recipient.timezone)
@@ -164,22 +164,26 @@ async def save_game(
     if body.client_ts is not None:
         metrics["client_ts"] = body.client_ts.isoformat()
         # Повтор отправки того же результата после потерянного ответа. Другая попытка сохраняется отдельно.
-        if body.session_id is not None and body.game in SCREENING_GAMES:
-            saved = await session.scalar(
-                select(GameResult).where(
-                    GameResult.session_id == body.session_id,
-                    GameResult.game == body.game,
-                    GameResult.started_at == body.started_at,
-                    GameResult.finished_at == body.finished_at,
-                    GameResult.metrics == metrics,
-                )
+        saved = await session.scalar(
+            select(GameResult)
+            .where(
+                GameResult.recipient_id == recipient.id,
+                GameResult.session_id == body.session_id,
+                GameResult.game == body.game,
+                GameResult.started_at == body.started_at,
+                GameResult.finished_at == body.finished_at,
+                GameResult.metrics == metrics,
             )
-            if saved is not None:
-                return GameResultOut(
-                    id=saved.id,
-                    counts_for_index=saved.counts_for_index,
-                    local_day=saved.local_day.isoformat(),
-                )
+            .order_by(GameResult.created_at, GameResult.id)
+            .limit(1)
+        )
+        if saved is not None:
+            return GameResultOut(
+                id=saved.id,
+                counts_for_index=saved.counts_for_index,
+                local_day=saved.local_day.isoformat(),
+            )
+    await _check_result_session(session, recipient, body.session_id, screening=body.game in SCREENING_GAMES)
     first = await session.scalar(
         select(GameResult).where(
             GameResult.recipient_id == recipient.id,
@@ -207,6 +211,8 @@ async def save_game(
     await refresh_index(session, recipient, {day}, now)
     messages = await refresh_signals(session, recipient.id, now)  # после каждого результата (ТЗ 8.24.1)
     await session.commit()
+    if is_delayed(body.client_ts, now):
+        messages = [replace(message, delayed=True) for message in messages]
     await deliver(session, request.app.state.telegram, messages)
     return GameResultOut(id=row.id, counts_for_index=row.counts_for_index, local_day=day.isoformat())
 

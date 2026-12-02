@@ -62,7 +62,7 @@ export function RequireDevice() {
   }
   return (
     <>
-      <ReminderWatcher />
+      {me.data.consent_given && <ReminderWatcher />}
       <Outlet />
     </>
   );

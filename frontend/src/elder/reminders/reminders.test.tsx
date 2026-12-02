@@ -4,16 +4,22 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { i18n } from "@/i18n";
+import { deviceToken } from "@/lib/deviceToken";
+import type { OutboxRequest } from "@/lib/outbox";
+import { DEVICE_TOKEN_KEY } from "@/lib/session";
 
 import { NextReminderCard } from "./NextReminderCard";
 import { ReminderScreen } from "./ReminderPage";
+import { TodayPage } from "./TodayPage";
 import { allDone, dismissed, dueEvent, nextEvent, type ReminderEvent, todayQuery } from "./reminders";
 import { ReminderWatcher } from "./useReminderWatcher";
 
-const playReminder = vi.hoisted(() => vi.fn(async () => "chime" as const));
-vi.mock("@/lib/reminderSound", () => ({ playReminder, stopReminder: vi.fn() }));
-const post = vi.hoisted(() => vi.fn(async () => "sent" as const));
-vi.mock("@/lib/outbox", () => ({ outbox: () => ({ post }) }));
+const playReminder = vi.hoisted(() => vi.fn<() => Promise<"chime" | "unavailable">>());
+const stopReminder = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/reminderSound", () => ({ playReminder, stopReminder }));
+const post = vi.hoisted(() => vi.fn<() => Promise<"sent" | "queued">>());
+const confirmations = vi.hoisted(() => vi.fn<() => Promise<OutboxRequest[]>>());
+vi.mock("@/lib/outbox", () => ({ outbox: () => ({ post, confirmations }) }));
 
 const NOW = Date.parse("2026-12-02T03:00:00Z"); // 09:00 в Бишкеке
 const ZONE = "Asia/Bishkek";
@@ -60,12 +66,16 @@ async function advance(ms: number) {
 beforeEach(async () => {
   await i18n.changeLanguage("ru");
   vi.useFakeTimers({ now: NOW });
-  playReminder.mockClear();
-  post.mockClear();
+  localStorage.setItem(DEVICE_TOKEN_KEY, "reminders-test-token");
+  playReminder.mockReset().mockResolvedValue("chime");
+  stopReminder.mockClear();
+  post.mockReset().mockResolvedValue("sent");
+  confirmations.mockReset().mockResolvedValue([]);
   dismissed.clear();
 });
 afterEach(() => {
   vi.useRealTimers();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -85,7 +95,7 @@ describe("выбор события", () => {
     const later = event({ id: "e2", scheduled_for: new Date(NOW + 3_600_000).toISOString(), status: "pending" });
     expect(nextEvent([event({ status: "confirmed" }), later], NOW)?.id).toBe("e2");
     expect(allDone([event({ status: "confirmed" }), later], NOW)).toBe(false);
-    expect(allDone([event({ status: "confirmed" }), event({ id: "e3", status: "missed" })], NOW)).toBe(true);
+    expect(allDone([event({ status: "confirmed" }), event({ id: "e3", status: "missed" })], NOW)).toBe(false);
     expect(allDone([], NOW)).toBe(false);
   });
 });
@@ -134,23 +144,23 @@ describe("экран напоминания", () => {
     const router = renderRoutes(<ReminderScreen event={event()} gender="male" zone={ZONE} />);
     fireEvent.click(screen.getByRole("button", { name: "Выпил ✓" }));
     await advance(0);
-    expect(post).toHaveBeenCalledWith({ kind: "confirm", eventId: "e1", body: { client_ts: new Date(NOW).toISOString() } });
+    expect(post).toHaveBeenCalledWith({ kind: "confirm", eventId: "e1", body: { client_ts: new Date(NOW).toISOString() } }, deviceToken.read());
     expect(screen.getByRole("status")).toHaveTextContent("Спасибо! Вы молодец!");
     await advance(2_000);
     expect(router.state.location.pathname).toBe("/app");
     expect(dismissed.has("e1")).toBe(false);
   });
 
-  it("«Позже» откладывает на сервере и уводит домой; без сети откладывает хотя бы на телефоне", async () => {
-    const fetcher = vi.fn(async () => {
-      throw new TypeError("offline");
-    });
+  it("«Позже» откладывает на телефоне сразу, даже если сеть не отвечает", async () => {
+    const fetcher = vi.fn((_request: Request) => new Promise<Response>(() => undefined));
     vi.stubGlobal("fetch", fetcher);
     const router = renderRoutes(<ReminderScreen event={event()} gender={undefined} zone={ZONE} />);
     fireEvent.click(screen.getByRole("button", { name: "Позже (10 мин)" }));
     await advance(0);
     expect(router.state.location.pathname).toBe("/app");
     expect(dismissed.get("e1")).toBe(NOW + 10 * 60_000);
+    const request = fetcher.mock.calls[0]?.[0];
+    expect(await request?.json()).toEqual({ minutes: 10 });
   });
 
   it("уже отмеченное событие показывает время отметки без кнопок", () => {
@@ -170,7 +180,7 @@ describe("экран напоминания", () => {
 describe("наблюдатель и карточка", () => {
   it("открывает экран наступившего напоминания, но не прерывает проверку", async () => {
     const client = new QueryClient();
-    client.setQueryData(todayQuery.queryKey, { server_time: new Date(NOW).toISOString(), events: [event()] });
+    client.setQueryData(todayQuery(deviceToken.session().version, deviceToken.read()).queryKey, { server_time: new Date(NOW).toISOString(), events: [event()] });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ server_time: new Date(NOW).toISOString(), events: [event()] })));
     const router = renderRoutes(<ReminderWatcher />, "/app/other", client);
     await advance(25);
@@ -179,7 +189,7 @@ describe("наблюдатель и карточка", () => {
 
   it("во время проверки не открывает напоминание", async () => {
     const client = new QueryClient();
-    client.setQueryData(todayQuery.queryKey, { server_time: new Date(NOW).toISOString(), events: [event()] });
+    client.setQueryData(todayQuery(deviceToken.session().version, deviceToken.read()).queryKey, { server_time: new Date(NOW).toISOString(), events: [event()] });
     const router = renderRoutes(<ReminderWatcher />, "/app/check", client);
     await advance(20_000);
     expect(router.state.location.pathname).toBe("/app/check");
@@ -201,4 +211,81 @@ describe("наблюдатель и карточка", () => {
     expect(screen.getByRole("link")).toHaveTextContent("Все напоминания на сегодня выполнены ✓");
     expect(screen.getByRole("link")).toHaveAttribute("href", "/app/today");
   });
+});
+
+
+it("уходит после «Спасибо», даже если сеть не отвечает", async () => {
+  post.mockImplementation(() => new Promise(() => undefined));
+  const router = renderRoutes(<ReminderScreen event={event()} gender="male" zone={ZONE} />);
+  fireEvent.click(screen.getByRole("button", { name: "Выпил ✓" }));
+  await advance(1_999);
+  expect(router.state.location.pathname).toBe("/app/reminder/e1");
+  await advance(1);
+  expect(router.state.location.pathname).toBe("/app");
+});
+
+it("уход без ответа останавливает звук и не отправляет отметку", async () => {
+  const router = renderRoutes(<ReminderScreen event={event()} gender="male" zone={ZONE} />);
+  fireEvent.click(screen.getByRole("link", { name: "Домой" }));
+  await advance(0);
+  expect(router.state.location.pathname).toBe("/app");
+  expect(stopReminder).toHaveBeenCalled();
+  expect(dismissed.get("e1")).toBe(NOW + 10 * 60_000);
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("предлагает «Послушать» при блокировке звука", async () => {
+  playReminder.mockResolvedValueOnce("unavailable");
+  const media = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  renderRoutes(<ReminderScreen event={event()} gender="male" zone={ZONE} />);
+  await advance(0);
+  fireEvent.click(screen.getByRole("button", { name: "Послушать" }));
+  expect(playReminder).toHaveBeenCalledTimes(2);
+  await advance(0);
+  expect(screen.queryByRole("button", { name: "Послушать" })).toBeNull();
+  media.mockRestore();
+});
+
+it("«Сегодня» сохраняет локальную отметку поверх свежего ответа с устаревшим статусом", async () => {
+  let serverStatus = event();
+  post.mockImplementation(() => new Promise(() => undefined));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const options = todayQuery(deviceToken.session().version, deviceToken.read());
+  vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
+    if (new URL(request.url).pathname === "/api/device/me") return Response.json({ timezone: ZONE });
+    return Response.json({ server_time: new Date(NOW).toISOString(), events: [serverStatus] });
+  }));
+  renderRoutes(<TodayPage />, "/app/other", client);
+  await advance(10);
+  fireEvent.click(screen.getByRole("button", { name: "Выпил(а) ✓" }));
+  fireEvent.click(screen.getByRole("button", { name: "Выпил(а) ✓" }));
+  expect(post).toHaveBeenCalledTimes(1);
+  await advance(10);
+  expect(screen.queryByRole("button", { name: "Выпил(а) ✓" })).toBeNull();
+  expect(screen.getByText("Отмечено на телефоне в 09:00")).toBeInTheDocument();
+  await act(() => client.invalidateQueries({ queryKey: options.queryKey }));
+  await advance(10);
+  expect(screen.getByText("Отмечено на телефоне в 09:00")).toBeInTheDocument();
+  serverStatus = event({ status: "confirmed", confirmed_at: new Date(NOW + 60_000).toISOString() });
+  await act(() => client.invalidateQueries({ queryKey: options.queryKey }));
+  await advance(10);
+  expect(screen.getByText("Отмечено в 09:01")).toBeInTheDocument();
+});
+
+it("после новой загрузки наблюдатель не открывает напоминание, уже отмеченное в outbox", async () => {
+  confirmations.mockResolvedValueOnce([{
+    kind: "confirm", eventId: "e1", body: { client_ts: new Date(NOW).toISOString() },
+  }]);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    server_time: new Date(NOW).toISOString(), events: [event()],
+  })));
+  const router = renderRoutes(<ReminderWatcher />, "/app/other");
+  await advance(15_020);
+  expect(router.state.location.pathname).toBe("/app/other");
+});
+
+it("локальное «Позже» использует часы телефона даже при большой поправке на сервер", () => {
+  const oneHour = 3_600_000;
+  expect(dueEvent([event()], NOW, new Map([["e1", NOW - oneHour + 1]]), NOW - oneHour))
+    .toBeUndefined();
 });

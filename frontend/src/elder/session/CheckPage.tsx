@@ -14,7 +14,7 @@ import { WellbeingCheck } from "../check/WellbeingCheck";
 import { ElderLayout } from "../ElderLayout";
 import { safeTimeZone } from "../home/time";
 import { BigButton } from "../ui/BigButton";
-import { useDeviceMe } from "../useDeviceMe";
+import { useDeviceMe, useDeviceSession } from "../useDeviceMe";
 import { saveClock, saveGame } from "./api";
 import { ProgressDots, SessionError, SessionFinish, SessionUnavailable } from "./SessionParts";
 import { checkSteps, missingCheckSteps, progressSteps } from "./steps";
@@ -23,8 +23,9 @@ import { useSessionRun, useSessionStart, useSessionStep } from "./useSessionRun"
 /** `/app/check` — ежемесячная проверка (ТЗ 8.5, `kind=screening`, ≈ 8 минут). */
 export function CheckPage() {
   const me = useDeviceMe();
+  const { version } = useDeviceSession();
   if (!me.data) return null; // RequireDevice уже загрузил профиль
-  return <CheckFlow key={`${me.data.id}:${me.data.support_level}`} me={me.data} />;
+  return <CheckFlow key={`${me.data.id}:${me.data.support_level}:${version}`} me={me.data} />;
 }
 
 export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
@@ -60,7 +61,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
       <ClockTestFlow
         elderProgress={progress}
         onComplete={(input) => {
-          if (complete("clock", (id) => saveClock(id, input))) advance();
+          if (complete("clock", (id, token) => saveClock(id, input, token))) advance();
         }}
       />
     );
@@ -109,7 +110,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <OrientationTest
           timeZone={timeZone}
           onDone={(metrics, timing) => {
-            if (complete("orientation", (id) => saveGame("orientation", id, { ...timing, metrics }))) advance();
+            if (complete("orientation", (id, token) => saveGame("orientation", id, { ...timing, metrics }, token))) advance();
           }}
         />
       )}
@@ -117,7 +118,7 @@ export function CheckFlow({ me }: { me: Schemas["DeviceMe"] }) {
         <RecallChoose
           set={set}
           onDone={(metrics, timing) => {
-            if (complete("recall", (id) => saveGame("recall", id, { ...timing, metrics }))) advance();
+            if (complete("recall", (id, token) => saveGame("recall", id, { ...timing, metrics }, token))) advance();
           }}
         />
       ) : <h1 ref={waitHeading} tabIndex={-1} className="text-elder-h font-semibold">{t("session.recallWait")}</h1>)}

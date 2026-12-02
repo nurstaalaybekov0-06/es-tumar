@@ -27,7 +27,13 @@ from app.schemas.reminders import (
     check_drugs,
 )
 from app.services import media
-from app.services.reminders import adherence, ensure_events, lock_recipient_for_reminders, regenerate_events
+from app.services.reminders import (
+    CONFIRM_AHEAD,
+    adherence,
+    ensure_events,
+    lock_recipient_for_reminders,
+    regenerate_events,
+)
 from app.services.storage import Storage, StorageError, recipient_prefix
 
 log = logging.getLogger(__name__)
@@ -36,7 +42,6 @@ UPLOAD_OVERHEAD = 64 * 1024  # заголовки multipart поверх сам�
 EVENTS_DEFAULT_PAST = timedelta(days=14)  # история за 14 дней (ТЗ 6, `/reminders`)
 EVENTS_DEFAULT_AHEAD = timedelta(days=2)
 EVENTS_MAX_RANGE = timedelta(days=62)
-CONFIRM_AHEAD = timedelta(hours=1)  # отметить заранее можно только ближайшее событие
 SCHEDULE_FIELDS = {"times", "days_of_week", "active"}
 
 router = APIRouter(

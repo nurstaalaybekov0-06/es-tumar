@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Schemas } from "@/api/client";
 import { i18n } from "@/i18n";
+import { DEVICE_TOKEN_KEY } from "@/lib/session";
 
 import { MIN_RECALL_DELAY_MS } from "../check/recall";
 import { layoutOfDay } from "../games/trail";
@@ -68,6 +69,7 @@ let clockReply: () => unknown = () => ok();
 
 beforeEach(async () => {
   await i18n.changeLanguage("ru");
+  localStorage.setItem(DEVICE_TOKEN_KEY, crypto.randomUUID());
   clockReply = () => ok();
   post.mockReset();
   post.mockImplementation(async (path: string) => {
@@ -76,7 +78,10 @@ beforeEach(async () => {
     return ok();
   });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  localStorage.clear();
+});
 
 function show(element: ReactNode, path: string) {
   const router = createMemoryRouter(

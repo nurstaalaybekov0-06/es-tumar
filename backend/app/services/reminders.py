@@ -13,10 +13,47 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CareRecipient, Reminder, ReminderEvent
+from app.models import Alert, CareRecipient, Reminder, ReminderEvent
+from app.services.telegram import Outgoing
 
 HORIZON_DAYS = 2  # события на сегодня и завтра в поясе подопечного (ТЗ 8.7.3, шаг 1)
 ADHERENCE_STATUSES = ("confirmed", "missed")
+
+
+CONFIRM_AHEAD = timedelta(hours=1)
+CLIENT_TS_MAX_AGE = timedelta(days=2)
+
+
+def local_day_bounds(now: datetime, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    start = datetime.combine(now.astimezone(tz).date(), time.min, tz)
+    return start, start + timedelta(days=1)
+
+
+def confirmation_time(scheduled_for: datetime, now: datetime, client_ts: datetime | None) -> datetime:
+    """Принимаем правдоподобный момент действия из очереди, иначе фиксируем приём сервером."""
+    earliest = max(now - CLIENT_TS_MAX_AGE, scheduled_for - CONFIRM_AHEAD)
+    return client_ts if client_ts is not None and earliest <= client_ts <= now else now
+
+
+def mark_missed(event: ReminderEvent, title: str, timezone: str, now: datetime) -> tuple[Alert, Outgoing]:
+    event.status = "missed"
+    event.escalated_at = now
+    at = event.scheduled_for.astimezone(ZoneInfo(timezone)).strftime("%H:%M")
+    alert = Alert(
+        id=uuid.uuid4(),
+        recipient_id=event.recipient_id,
+        kind="missed_reminder",
+        severity="warning",
+        created_at=now,
+        payload={
+            "reminder_event_id": str(event.id),
+            "reminder_id": str(event.reminder_id),
+            "title": title,
+            "time": at,
+        },
+    )
+    message = Outgoing(event.recipient_id, "missed_reminder", {"title": title, "time": at}, alert.id)
+    return alert, message
 
 
 def planned_times(

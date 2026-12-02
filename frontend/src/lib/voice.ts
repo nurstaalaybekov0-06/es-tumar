@@ -36,7 +36,7 @@ export async function playPhrase(key: string, text: string, lang: Language, { pr
   return request === playback && lang === "ru" && speakRussian(text);
 }
 
-export function speakRussian(text: string): boolean {
+export function speakRussian(text: string, onStart?: (started: boolean) => void): boolean {
   if (
     typeof window !== "undefined" &&
     window.speechSynthesis &&
@@ -45,6 +45,10 @@ export function speakRussian(text: string): boolean {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "ru-RU";
     utterance.rate = 0.9;
+    if (onStart) {
+      utterance.onstart = () => onStart(true);
+      utterance.onerror = () => onStart(false);
+    }
     try {
       window.speechSynthesis.speak(utterance);
       return true;

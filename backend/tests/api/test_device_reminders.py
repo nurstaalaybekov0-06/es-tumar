@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from app.api import device_reminders
 from app.main import create_app
 from tests.api.conftest import client_for
 from tests.api.test_recipients import FakeStorage, add_member, sql
@@ -189,6 +190,9 @@ async def test_confirm_rules(env: Env) -> None:
     assert (
         await env.c.post(f"/api/device/reminder-events/{missed}/confirm", headers=other_h, json={})
     ).status_code == 404
+    assert (
+        await env.c.post(f"/api/device/reminder-events/{foreign}/confirm", headers=other_h, json={})
+    ).status_code == 404
 
 
 async def test_snooze_does_not_delay_escalation(env: Env) -> None:
@@ -260,3 +264,38 @@ async def test_missed_now_sends_telegram(demo: Env) -> None:
     alerts = await sql(demo.url, "select kind, payload->>'title', telegram_sent_at is not null from alerts")
     assert [tuple(a) for a in alerts] == [("missed_reminder", "Эналаприл", True)]
     assert len(demo.telegram.texts(77)) == 1 and "«Эналаприл»" in demo.telegram.texts(77)[0]
+
+
+async def test_pending_snooze_defers_first_notification_but_keeps_schedule(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pills = await env.reminder()
+    now = datetime.now(UTC)
+    monkeypatch.setattr(device_reminders, "utcnow", lambda: now)
+    scheduled = now - timedelta(seconds=1)
+    event = await env.event(pills, scheduled)
+    assert (
+        await env.c.post(f"/api/device/reminder-events/{event}/snooze", headers=env.h, json={"minutes": 5})
+    ).status_code == 200
+    tick = await env.c.post("/api/internal/tick", headers={"X-Cron-Secret": CRON})
+    assert tick.status_code == 200
+    assert (await env.row(event))[0] == "pending"
+    assert await sql(env.url, "select scheduled_for from reminder_events where id = :e", e=event) == [
+        (scheduled,)
+    ]
+    await sql(
+        env.url,
+        "update reminder_events set snoozed_until = now() - interval '1 minute' where id = :e",
+        e=event,
+    )
+    assert (await env.c.post("/api/internal/tick", headers={"X-Cron-Secret": CRON})).status_code == 200
+    assert (await env.row(event))[0:4] == ("notified", None, None, None)
+
+
+async def test_demo_http_gate_without_database() -> None:
+    for enabled in (False, True):
+        app = create_app(make_settings(DEMO_MODE=enabled))
+        async with app.router.lifespan_context(app), client_for(app) as client:
+            for path in ("/api/dev/reminder-now", "/api/dev/missed-now"):
+                assert (path in app.openapi()["paths"]) is enabled
+                assert (await client.post(path)).status_code == (401 if enabled else 404)
