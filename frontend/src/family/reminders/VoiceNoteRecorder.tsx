@@ -42,13 +42,15 @@ function clock(ms: number): string {
 }
 
 /** Голосовое сообщение семьи (ТЗ 8.7.1): запись в браузере до 20 с, прослушивание, перезапись. */
-export function VoiceNoteRecorder({ recording, currentUrl, onChange, onBusyChange, disabled, labelledBy }: {
+export function VoiceNoteRecorder({ recording, currentUrl, onChange, onBusyChange, disabled, labelledBy, hint }: {
   recording: Blob | null;
   currentUrl: string | null;
   onChange: (blob: Blob | null) => void;
   onBusyChange?: (busy: boolean) => void;
   disabled?: boolean;
   labelledBy?: string;
+  /** Подсказка над кнопкой; по умолчанию — для напоминаний. */
+  hint?: string;
 }) {
   const { t } = useTranslation();
   const [state, setState] = useState<"idle" | "starting" | "recording" | "stopping">("idle");
@@ -162,7 +164,7 @@ export function VoiceNoteRecorder({ recording, currentUrl, onChange, onBusyChang
   const busy = state !== "idle";
   return (
     <div className="flex flex-col gap-3" role="group" aria-labelledby={labelledBy}>
-      <p className="text-sm text-ink-muted">{t("family.reminders.recorder.hint")}</p>
+      <p className="text-sm text-ink-muted">{hint ?? t("family.reminders.recorder.hint")}</p>
       <p role="status" className={state === "recording" ? "flex items-center gap-2 font-semibold" : "sr-only"}>
         {state === "recording" && (
           <>

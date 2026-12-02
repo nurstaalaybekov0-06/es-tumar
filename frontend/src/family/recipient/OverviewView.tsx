@@ -11,6 +11,7 @@ import { cn } from "@/ui/cn";
 import { ApiFailure, canConfirm, useConfirmEvent } from "../reminders/api";
 import { dayKey } from "../reminders/history";
 import { useReminderNow } from "../reminders/useReminderNow";
+import { DayNoteForm } from "../messages/DayNoteForm";
 import { JournalQuickAdd } from "../observations/JournalQuickAdd";
 import { AlertRow } from "./AlertRow";
 import { clockTone, domainTone, indexTone, signalTone, TONE_CLASS } from "./levels";
@@ -97,6 +98,13 @@ export function OverviewView({ data, rid }: { data: Overview; rid: string }) {
           </>
         )}
         {!supervised && <MedicationCard data={data} rid={rid} />}
+        {/* «Написать сообщение на экран» — прямо на обзоре (ТЗ 6.1, 8.18.1). */}
+        <Card title={t("family.messages.overviewTitle")} titleId="day-note-title">
+          <DayNoteForm rid={rid} timeZone={r.timezone} />
+          <Link to={`/family/${rid}/messages`} className="w-fit rounded-sm font-semibold text-lake underline underline-offset-4 hover:text-ink">
+            {t("family.messages.all")}
+          </Link>
+        </Card>
         {r.checkin_enabled && (
           <Card title={t("family.overview.checkinTitle")}>
             <p className={r.checked_in_today ? "font-semibold text-primary" : ""}>

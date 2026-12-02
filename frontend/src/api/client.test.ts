@@ -70,6 +70,8 @@ describe("API-клиент кабинета: JWT и 401 (ТЗ 4.1)", () => {
     expect(isFamilyRequest("/api/reminders/1/photo")).toBe(true);
     expect(isFamilyRequest("/api/reminder-events/1/confirm")).toBe(true);
     expect(isFamilyRequest("/api/device/reminder-events/1/confirm")).toBe(false);
+    expect(isFamilyRequest("/api/messages/1")).toBe(true);
+    expect(isFamilyRequest("/api/device/messages/1/played")).toBe(false);
     expect(isFamilyRequest("/api/public/clock/score")).toBe(false);
     expect(isFamilyRequest("/api/device/me")).toBe(false);
     expect(isFamilyRequest("/api/internal/tick")).toBe(false);

@@ -32,7 +32,7 @@ const ME: Schemas["DeviceMe"] = {
   consent_given: true,
   test_due: false,
   practiced_today: true,
-  screenings_done: 0,
+  screenings_done: 0, messages: [],
 };
 
 function show(over: Partial<Schemas["DeviceMe"]>) {

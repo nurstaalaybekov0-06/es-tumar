@@ -10,7 +10,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import demo, dev, device, device_reminders, device_sessions, internal, public, telegram
+from app.api import (
+    demo,
+    dev,
+    device,
+    device_messages,
+    device_reminders,
+    device_sessions,
+    internal,
+    public,
+    telegram,
+)
 from app.api.deps import UserRateLimiter
 from app.api.family import (
     account,
@@ -18,6 +28,7 @@ from app.api.family import (
     dashboard,
     devices,
     index,
+    messages,
     observations,
     recipients,
     reminders,
@@ -163,12 +174,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(device.router, prefix=API_PREFIX)
     app.include_router(device_sessions.router, prefix=API_PREFIX)
     app.include_router(device_reminders.router, prefix=API_PREFIX)
+    app.include_router(device_messages.router, prefix=API_PREFIX)
     app.include_router(sessions.router, prefix=API_PREFIX)
     app.include_router(index.router, prefix=API_PREFIX)
     app.include_router(observations.router, prefix=API_PREFIX)
     app.include_router(signals.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(reminders.router, prefix=API_PREFIX)
+    app.include_router(messages.router, prefix=API_PREFIX)
     app.include_router(internal.router, prefix=API_PREFIX)
     app.include_router(telegram.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:

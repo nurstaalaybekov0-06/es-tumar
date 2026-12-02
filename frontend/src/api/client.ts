@@ -12,7 +12,7 @@ export type ApiError = Schemas["ErrorResponse"];
 
 /** Только маршруты с авторизацией F/O (ТЗ 10). */
 export function isFamilyRequest(pathname: string): boolean {
-  return /^\/api\/(me|recipients|invites|sessions|questionnaires|journal|alerts|clock-tests|reminders|reminder-events)(\/|$)/.test(pathname) ||
+  return /^\/api\/(me|recipients|invites|sessions|questionnaires|journal|alerts|clock-tests|reminders|reminder-events|messages)(\/|$)/.test(pathname) ||
     /^\/api\/telegram\/(link|link-token)$/.test(pathname);
 }
 

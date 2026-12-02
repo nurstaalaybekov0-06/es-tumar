@@ -189,6 +189,25 @@ describe("обзор кабинета (ТЗ 6.1, задача 3.10)", () => {
     expect(meds.getByRole("button", { name: "Отметить вручную: 12:31, Таблетки" })).toBeInTheDocument();
   });
 
+  it("«Написать сообщение на экран» — прямо на обзоре (ТЗ 6.1, 8.18.1)", async () => {
+    const append = vi.spyOn(FormData.prototype, "append");
+    const fetcher = vi.fn(async (request: Request) => {
+      if (new URL(request.url).pathname === "/api/recipients/r1/messages" && request.method === "POST") return Response.json({ id: "n1" }, { status: 201 });
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    show(overview());
+    const card = screen.getByRole("region", { name: "Сообщение на экран" });
+    expect(within(card).getByRole("link", { name: "Все сообщения" })).toHaveAttribute("href", "/family/r1/messages");
+    expect(within(card).queryByRole("button", { name: "Записать" })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(within(card).getByRole("textbox", { name: "Сообщение" }), "Айпери придёт в 15:00");
+    await user.click(within(card).getByRole("button", { name: "Отправить на экран" }));
+    expect(await within(card).findByText("Сообщение на экране")).toBeInTheDocument();
+    expect(append.mock.calls.map(([name, value]) => [name, value])).toEqual([["kind", "day_note"], ["text", "Айпери придёт в 15:00"]]);
+    append.mockRestore();
+  });
+
   it("обзор загружает имя из общего ответа, а просьбу можно повторить после сбоя", async () => {
     let shouldFail = true;
     const fetcher = vi.fn(async (request: Request) => {

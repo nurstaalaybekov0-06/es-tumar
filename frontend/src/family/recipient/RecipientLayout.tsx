@@ -13,11 +13,12 @@ const TABS = [
   { to: "games", key: "games", end: false },
   { to: "observations", key: "observations", end: false },
   { to: "reminders", key: "reminders", end: false },
+  { to: "messages", key: "messages", end: false },
   { to: "alerts", key: "alerts", end: false },
   { to: "settings", key: "settings", end: false },
 ] as const;
 
-/** Страницы близкого: имя и разделы (обзор, тесты, игры, наблюдения, напоминания, тревоги, настройки). */
+/** Страницы близкого: имя и разделы (обзор, тесты, игры, наблюдения, напоминания, сообщения, тревоги, настройки). */
 export function RecipientLayout() {
   const { t, i18n } = useTranslation();
   const { rid = "" } = useParams();

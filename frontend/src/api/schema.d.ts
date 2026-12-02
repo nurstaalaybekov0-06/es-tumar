@@ -447,6 +447,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/device/messages/{message_id}/played": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Message Played
+         * @description Голос сообщения дня или открытку прослушали; повтор сохраняет первое время.
+         */
+        post: operations["message_played_api_device_messages__message_id__played_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -863,6 +883,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description Сообщения дня и открытки, свежие сверху, с отметкой «прослушано» (ТЗ 6.1, `/messages`).
+         */
+        get: operations["list_messages_api_recipients__rid__messages_get"];
+        put?: never;
+        /**
+         * Create Message
+         * @description Сообщение дня (текст ≤ 140, голос по желанию) или открытка (голос обязателен, фото по желанию).
+         */
+        post: operations["create_message_api_recipients__rid__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Message
+         * @description Удалить сообщение вместе с файлами (ТЗ 10.3).
+         */
+        delete: operations["delete_message_api_messages__message_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/internal/tick": {
         parameters: {
             query?: never;
@@ -967,6 +1031,32 @@ export interface components {
                 number,
                 number
             ];
+        };
+        /** Body_create_message_api_recipients__rid__messages_post */
+        Body_create_message_api_recipients__rid__messages_post: {
+            /**
+             * Kind
+             * @default day_note
+             * @enum {string}
+             */
+            kind: "day_note" | "postcard";
+            /** Text */
+            text?: string | null;
+            /**
+             * Show Until
+             * @description По умолчанию: сообщение дня — до конца местного дня, открытка — без срока
+             */
+            show_until?: string | null;
+            /**
+             * Voice
+             * @description Голос: сообщение дня ≤ 20 с, открытка ≤ 60 с
+             */
+            voice?: string | null;
+            /**
+             * Photo
+             * @description Фото к открытке, ≤ 5 МБ
+             */
+            photo?: string | null;
         };
         /** Body_upload_photo_api_reminders__reminder_id__photo_post */
         Body_upload_photo_api_reminders__reminder_id__photo_post: {
@@ -1229,7 +1319,7 @@ export interface components {
         };
         /**
          * DeviceMe
-         * @description `GET /device/me` — поля фазы 2; родные, напоминания и сообщения добавятся в своих задачах (ТЗ 10.6).
+         * @description `GET /device/me` (ТЗ 10.6); родные и альбом добавятся в своих задачах.
          */
         DeviceMe: {
             /**
@@ -1284,6 +1374,42 @@ export interface components {
             practiced_today: boolean;
             /** Screenings Done */
             screenings_done: number;
+            /**
+             * Messages
+             * @description До 3 активных сообщений дня (свежие сверху) и непрослушанные открытки (ТЗ 8.18)
+             */
+            messages: components["schemas"]["DeviceMessageOut"][];
+        };
+        /**
+         * DeviceMessageOut
+         * @description Карточка «От семьи» или «Вам письмо» на телефоне пожилого.
+         */
+        DeviceMessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "day_note" | "postcard";
+            /** Text */
+            text: string | null;
+            /** Voice Url */
+            voice_url: string | null;
+            /** Photo Url */
+            photo_url: string | null;
+            /** Author Name */
+            author_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Played At */
+            played_at: string | null;
         };
         /** DeviceOut */
         DeviceOut: {
@@ -1806,6 +1932,61 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * MessageOut
+         * @description Сообщение в кабинете семьи: что показано на телефоне и когда прослушано.
+         */
+        MessageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "day_note" | "postcard";
+            /** Text */
+            text: string | null;
+            /**
+             * Voice Url
+             * @description Подписанная ссылка, живёт 1 ч
+             */
+            voice_url: string | null;
+            /**
+             * Photo Url
+             * @description Подписанная ссылка, живёт 1 ч
+             */
+            photo_url: string | null;
+            /** Author Name */
+            author_name: string | null;
+            /**
+             * Show From
+             * Format: date-time
+             */
+            show_from: string;
+            /**
+             * Show Until
+             * @description null — без срока (открытки)
+             */
+            show_until: string | null;
+            /**
+             * Played At
+             * @description Когда на телефоне прослушали голос
+             */
+            played_at: string | null;
+            /**
+             * Active
+             * @description Сейчас показывается на телефоне
+             */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** ObservationsSummaryOut */
         ObservationsSummaryOut: {
             last_iqcode: components["schemas"]["LastQuestionnaireOut"] | null;
@@ -1950,6 +2131,14 @@ export interface components {
             shown_at: number;
             /** Done At */
             done_at?: number | null;
+        };
+        /** PlayedOut */
+        PlayedOut: {
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
         };
         /** ProcessOut */
         ProcessOut: {
@@ -3913,6 +4102,37 @@ export interface operations {
             };
         };
     };
+    message_played_api_device_messages__message_id__played_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayedOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     patch_session_api_sessions__session_id__patch: {
         parameters: {
             query?: never;
@@ -4864,6 +5084,148 @@ export interface operations {
             };
             /** @description Файл или тело запроса слишком большие */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_messages_api_recipients__rid__messages_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"][];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_message_api_recipients__rid__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_message_api_recipients__rid__messages_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"];
+                };
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Хранилище или обработка аудио недоступны */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_message_api_messages__message_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл или тело запроса слишком большие */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Хранилище файлов недоступно */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

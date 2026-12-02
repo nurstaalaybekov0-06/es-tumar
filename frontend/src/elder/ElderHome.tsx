@@ -7,6 +7,7 @@ import { cn } from "@/ui/cn";
 
 import { ElderLanguageSwitch } from "./ElderLanguageSwitch";
 import { ElderLayout } from "./ElderLayout";
+import { FamilyNotes } from "./home/FamilyNotes";
 import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
 import { NextReminderCard } from "./reminders/NextReminderCard";
 import { type ReminderEvent, useToday } from "./reminders/reminders";
@@ -104,6 +105,8 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, re
       {level === "independent" && (
         <p className="text-elder-lg font-semibold wrap-anywhere">{t("elder.greeting", { name: me.display_name })}</p>
       )}
+
+      <FamilyNotes messages={me.messages} simple={simple} />
 
       {/* TODO(QUESTION-13): в «С поддержкой» баннер тоже — проверка идёт вместе с родственником (ТЗ 8.5, 8.16.1). */}
       {!simple && me.test_due && (

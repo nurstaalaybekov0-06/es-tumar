@@ -111,9 +111,14 @@ async def _run(*args: str) -> bytes:
     return stdout
 
 
-async def transcode_voice(data: bytes, content_type: str) -> Audio:
-    """Голос семьи → m4a (AAC 64 кбит/с, моно), ≤ 20 с (ТЗ 8.7.1, 9, 12)."""
-    if len(data) > VOICE_MAX_BYTES:
+async def transcode_voice(
+    data: bytes,
+    content_type: str,
+    max_seconds: int = VOICE_MAX_SECONDS,
+    max_bytes: int = VOICE_MAX_BYTES,
+) -> Audio:
+    """Голос семьи → m4a (AAC 64 кбит/с, моно); по умолчанию ≤ 20 с (ТЗ 8.7.1, 8.18, 9, 12)."""
+    if len(data) > max_bytes:
         raise MediaTooLarge
     demuxer = AUDIO_DEMUXERS.get(_mime(content_type))
     if demuxer is None:
@@ -148,7 +153,7 @@ async def transcode_voice(data: bytes, content_type: str) -> Audio:
             "-i",
             str(source),
             "-t",
-            str(VOICE_MAX_SECONDS + 1),
+            str(max_seconds + 1),
             "-map",
             "0:a:0",
             "-map_metadata",
@@ -170,7 +175,7 @@ async def transcode_voice(data: bytes, content_type: str) -> Audio:
             str(target),
         )
         duration = await _duration(FFPROBE, target)
-        if duration > VOICE_MAX_SECONDS:
+        if duration > max_seconds:
             raise MediaTooLong
         return Audio(target.read_bytes(), "audio/mp4", "m4a", duration)
 

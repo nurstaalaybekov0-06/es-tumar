@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.schemas.messages import DeviceMessageOut
 from app.schemas.recipients import DatabaseText, Gender, Locale, SupportLevel
 
 PairingCodeStr = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
@@ -45,7 +46,7 @@ class DeviceOut(BaseModel):
 
 
 class DeviceMe(BaseModel):
-    """`GET /device/me` — поля фазы 2; родные, напоминания и сообщения добавятся в своих задачах (ТЗ 10.6)."""
+    """`GET /device/me` (ТЗ 10.6); родные и альбом добавятся в своих задачах."""
 
     id: uuid.UUID
     display_name: str
@@ -67,6 +68,9 @@ class DeviceMe(BaseModel):
     test_due: bool
     practiced_today: bool
     screenings_done: int
+    messages: list[DeviceMessageOut] = Field(
+        description="До 3 активных сообщений дня (свежие сверху) и непрослушанные открытки (ТЗ 8.18)"
+    )
 
 
 Lat = Annotated[float, Field(ge=-90, le=90)]
