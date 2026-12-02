@@ -88,6 +88,10 @@ export const routes: RouteObject[] = [
                     lazy: () => import("@/family/messages/MessagesPage").then((m) => ({ Component: m.MessagesPage })),
                   },
                   {
+                    path: "relatives",
+                    lazy: () => import("@/family/relatives/RelativesPage").then((m) => ({ Component: m.RelativesPage })),
+                  },
+                  {
                     path: "settings",
                     lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),
                   },

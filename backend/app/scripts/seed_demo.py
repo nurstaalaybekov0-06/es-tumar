@@ -380,7 +380,7 @@ async def _build(session: AsyncSession, seed: int, user_id: uuid.UUID, days: int
     nurlan = Relative(
         recipient_id=rid,
         name="Нурлан",
-        relation="уулу / сын",
+        relation="son",
         phone="+996 555 000 001",
         is_emergency=True,
         consent_confirmed=True,
@@ -392,7 +392,7 @@ async def _build(session: AsyncSession, seed: int, user_id: uuid.UUID, days: int
     aiperi = Relative(
         recipient_id=rid,
         name="Айпери",
-        relation="небереси / внучка",
+        relation="granddaughter",
         phone="+996 555 000 002",
         is_emergency=False,
         consent_confirmed=True,

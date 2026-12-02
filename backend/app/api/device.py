@@ -17,6 +17,7 @@ from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
 from app.security import hash_token, new_token
 from app.services.messages import device_messages
+from app.services.relatives import device_relatives
 from app.services.sessions import next_check_in_days, practiced_today, screenings_done
 
 MORNING_START = time(5, 0)  # утренняя отметка считается с 05:00 местного (ТЗ 8.19)
@@ -159,6 +160,7 @@ async def device_me(
         practiced_today=await practiced_today(session, r, now),
         screenings_done=await screenings_done(session, r),
         messages=await device_messages(session, request.app.state.storage, r.id, now),
+        relatives=await device_relatives(session, request.app.state.storage, r.id),
     )
 
 

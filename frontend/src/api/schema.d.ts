@@ -927,6 +927,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipients/{rid}/relatives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Relatives */
+        get: operations["list_relatives_api_recipients__rid__relatives_get"];
+        put?: never;
+        /** Create Relative */
+        post: operations["create_relative_api_recipients__rid__relatives_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/relatives/{relative_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Relative
+         * @description Удалить родного вместе с фото и голосом (ТЗ 10.3).
+         */
+        delete: operations["delete_relative_api_relatives__relative_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Relative */
+        patch: operations["patch_relative_api_relatives__relative_id__patch"];
+        trace?: never;
+    };
     "/api/internal/tick": {
         parameters: {
             query?: never;
@@ -1319,7 +1358,7 @@ export interface components {
         };
         /**
          * DeviceMe
-         * @description `GET /device/me` (ТЗ 10.6); родные и альбом добавятся в своих задачах.
+         * @description `GET /device/me` (ТЗ 10.6); фото родных и альбом добавятся в своих задачах (8.1).
          */
         DeviceMe: {
             /**
@@ -1379,6 +1418,11 @@ export interface components {
              * @description До 3 активных сообщений дня (свежие сверху) и непрослушанные открытки (ТЗ 8.18)
              */
             messages: components["schemas"]["DeviceMessageOut"][];
+            /**
+             * Relatives
+             * @description Родные: экстренные первыми, затем по порядку семьи (ТЗ 8.9.1, 8.10)
+             */
+            relatives: components["schemas"]["DeviceRelativeOut"][];
         };
         /**
          * DeviceMessageOut
@@ -1427,6 +1471,34 @@ export interface components {
             created_at: string;
             /** Last Seen At */
             last_seen_at: string | null;
+        };
+        /**
+         * DeviceRelativeOut
+         * @description Родной на телефоне пожилого: «Позвонить», SOS, «Кто это?».
+         */
+        DeviceRelativeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "grandson" | "granddaughter" | "son" | "daughter" | "daughter_in_law" | "son_in_law" | "brother" | "sister" | "spouse" | "friend" | "neighbor" | "other";
+            /** Phone */
+            phone: string | null;
+            /** Is Emergency */
+            is_emergency: boolean;
+            /** Note */
+            note: string | null;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Voice Url */
+            voice_url: string | null;
         };
         /** DeviceReminderEventOut */
         DeviceReminderEventOut: {
@@ -2540,6 +2612,104 @@ export interface components {
              * Format: time
              */
             checkin_deadline?: string;
+        };
+        /** RelativeCreate */
+        RelativeCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "grandson" | "granddaughter" | "son" | "daughter" | "daughter_in_law" | "son_in_law" | "brother" | "sister" | "spouse" | "friend" | "neighbor" | "other";
+            /** Phone */
+            phone?: string | null;
+            /**
+             * Is Emergency
+             * @default false
+             */
+            is_emergency: boolean;
+            /** Note */
+            note?: string | null;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Consent Confirmed
+             * @description «Этот человек согласен…» — без true родного не создать (ТЗ 8.10.1)
+             * @constant
+             */
+            consent_confirmed: true;
+        };
+        /** RelativeOut */
+        RelativeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Recipient Id
+             * Format: uuid
+             */
+            recipient_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "grandson" | "granddaughter" | "son" | "daughter" | "daughter_in_law" | "son_in_law" | "brother" | "sister" | "spouse" | "friend" | "neighbor" | "other";
+            /** Phone */
+            phone: string | null;
+            /** Is Emergency */
+            is_emergency: boolean;
+            /** Note */
+            note: string | null;
+            /** Sort Order */
+            sort_order: number;
+            /**
+             * Photo Urls
+             * @description Подписанные ссылки, живут 1 ч (фото — задача 8.1)
+             */
+            photo_urls: string[];
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Voice Url */
+            voice_url: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RelativePatch */
+        RelativePatch: {
+            /** Name */
+            name?: string;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation?: "grandson" | "granddaughter" | "son" | "daughter" | "daughter_in_law" | "son_in_law" | "brother" | "sister" | "spouse" | "friend" | "neighbor" | "other";
+            /**
+             * Phone
+             * @description Пустая строка или null удаляет телефон
+             */
+            phone?: string | null;
+            /** Is Emergency */
+            is_emergency?: boolean;
+            /** Note */
+            note?: string | null;
+            /** Sort Order */
+            sort_order?: number;
         };
         /** ReminderCreate */
         ReminderCreate: {
@@ -5231,6 +5401,145 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_relatives_api_recipients__rid__relatives_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelativeOut"][];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_relative_api_recipients__rid__relatives_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelativeCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelativeOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_relative_api_relatives__relative_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                relative_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Хранилище файлов недоступно */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_relative_api_relatives__relative_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                relative_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelativePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelativeOut"];
                 };
             };
             /** @description Ошибка API */

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.messages import DeviceMessageOut
 from app.schemas.recipients import DatabaseText, Gender, Locale, SupportLevel
+from app.schemas.relatives import DeviceRelativeOut
 
 PairingCodeStr = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]{6}$")]
 
@@ -46,7 +47,7 @@ class DeviceOut(BaseModel):
 
 
 class DeviceMe(BaseModel):
-    """`GET /device/me` (ТЗ 10.6); родные и альбом добавятся в своих задачах."""
+    """`GET /device/me` (ТЗ 10.6); фото родных и альбом добавятся в своих задачах (8.1)."""
 
     id: uuid.UUID
     display_name: str
@@ -70,6 +71,9 @@ class DeviceMe(BaseModel):
     screenings_done: int
     messages: list[DeviceMessageOut] = Field(
         description="До 3 активных сообщений дня (свежие сверху) и непрослушанные открытки (ТЗ 8.18)"
+    )
+    relatives: list[DeviceRelativeOut] = Field(
+        description="Родные: экстренные первыми, затем по порядку семьи (ТЗ 8.9.1, 8.10)"
     )
 
 

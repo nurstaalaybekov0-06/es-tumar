@@ -54,7 +54,7 @@ const ME: Schemas["DeviceMe"] = {
   home_address: null, home_lat: null, home_lng: null, support_level: "independent",
   wears_glasses: false, hearing_aid: false, show_results_to_elder: false, checkin_enabled: false,
   checkin_deadline: "11:00:00", checked_in_today: false, fall_detection_enabled: false, consent_given: true,
-  test_due: true, practiced_today: false, screenings_done: 0, messages: [],
+  test_due: true, practiced_today: false, screenings_done: 0, messages: [], relatives: [],
 };
 
 const ok = (data: unknown = {}) => ({ data, error: undefined, response: new Response(null, { status: 201 }) });
