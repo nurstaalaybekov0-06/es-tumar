@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 import zoneinfo
 from datetime import datetime, time
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, TypedDict, get_args
 
 from pydantic import (
     AfterValidator,
@@ -15,6 +15,7 @@ from pydantic import (
     StrictBool,
     StringConstraints,
     field_validator,
+    model_validator,
     with_config,
 )
 
@@ -22,6 +23,21 @@ Locale = Literal["ru", "ky"]
 Gender = Literal["f", "m"]
 SupportLevel = Literal["independent", "supported", "supervised"]
 SignalLevel = Literal["watch", "discuss", "visit", "urgent"]
+# Пункты чек-листов: безопасность дома (ТЗ 8.25) и системные функции телефона (ТЗ 8.26).
+HomeChecklistKey = Literal[
+    "gas",
+    "stove_reminder",
+    "night_light",
+    "trip_hazards",
+    "grab_bars",
+    "pillbox",
+    "phone_list",
+    "id_card",
+    "os_setup",
+]
+OsSetupKey = Literal["location", "sos", "medical", "font", "home_screen"]
+HOME_CHECKLIST_KEYS: tuple[str, ...] = get_args(HomeChecklistKey)
+OS_SETUP_KEYS: tuple[str, ...] = get_args(OsSetupKey)
 
 
 def _without_nul(value: str) -> str:
@@ -156,6 +172,8 @@ class RecipientOut(BaseModel):
     fall_detection_enabled: bool
     checkin_enabled: bool
     checkin_deadline: time
+    home_checklist: dict[HomeChecklistKey, bool] = Field(description="Пункты безопасности дома (ТЗ 8.25)")
+    os_setup: dict[OsSetupKey, bool] = Field(description="Настроенные функции телефона (ТЗ 8.26)")
     signal_level: SignalLevel
     last_seen_at: datetime | None
     created_at: datetime
@@ -174,3 +192,30 @@ class RecipientListItem(BaseModel):
     index_value: float | None
     unread_alerts: int
     role: Literal["owner", "member"]
+
+
+class ChecklistsPatch(BaseModel):
+    """`PATCH /recipients/{rid}/checklists`: меняются только переданные пункты (ТЗ 10.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    home_checklist: dict[HomeChecklistKey, StrictBool] | None = None
+    os_setup: dict[OsSetupKey, StrictBool] | None = None
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> ChecklistsPatch:
+        if self.home_checklist is None and self.os_setup is None:
+            raise ValueError("home_checklist or os_setup is required")
+        return self
+
+
+class ChecklistsOut(BaseModel):
+    home_checklist: dict[HomeChecklistKey, bool]
+    os_setup: dict[OsSetupKey, bool]
+
+
+def known_marks(stored: object, keys: tuple[str, ...]) -> dict[str, bool]:
+    """Отметки из jsonb: только известные пункты и только булевы значения."""
+    if not isinstance(stored, dict):
+        return {}
+    return {key: value for key, value in stored.items() if key in keys and isinstance(value, bool)}

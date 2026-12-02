@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.messages import DeviceMessageOut
 from app.schemas.recipients import DatabaseText, Gender, Locale, SupportLevel
@@ -101,3 +101,11 @@ class HeartbeatIn(BaseModel):
 
 class HeartbeatOut(BaseModel):
     geofence_state: Literal["unknown", "inside", "outside"]
+
+
+class CheckinIn(BaseModel):
+    """`POST /device/checkin` — «Я в порядке» (ТЗ 8.19)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_ts: AwareDatetime | None = Field(default=None, description="Время нажатия на телефоне (outbox)")

@@ -13,10 +13,15 @@ from app.api.deps import CurrentUser, Member, Owner, Session
 from app.errors import AppError, not_found
 from app.models import Alert, CareCircleMember, CareRecipient, IndexSnapshot
 from app.schemas.recipients import (
+    HOME_CHECKLIST_KEYS,
+    OS_SETUP_KEYS,
+    ChecklistsOut,
+    ChecklistsPatch,
     RecipientChanges,
     RecipientCreate,
     RecipientListItem,
     RecipientOut,
+    known_marks,
 )
 from app.services.signal_store import refresh_signals
 from app.services.signals import stored_level_at
@@ -31,6 +36,8 @@ UNREAD_SEVERITIES = ("warning", "critical")  # баннер и бейдж — т
 
 def _out(recipient: CareRecipient, role: str) -> RecipientOut:
     fields = {name: getattr(recipient, name) for name in RecipientOut.model_fields if name != "role"}
+    fields["home_checklist"] = known_marks(recipient.home_checklist, HOME_CHECKLIST_KEYS)
+    fields["os_setup"] = known_marks(recipient.os_setup, OS_SETUP_KEYS)
     fields["signal_level"] = stored_level_at(
         recipient.signals or {}, datetime.now(UTC), default=recipient.signal_level
     )
@@ -42,6 +49,8 @@ async def create_recipient(body: RecipientCreate, user: CurrentUser, session: Se
     """Мастер «Добавить близкого»: создатель становится владельцем круга заботы."""
     now = datetime.now(UTC)
     data = body.model_dump(exclude={"consent", "relation"})
+    # TODO(QUESTION-21): отметка включена сразу, кроме «Под присмотром»: там рядом есть люди (ТЗ 8.19).
+    data["checkin_enabled"] = body.support_level != "supervised"
     recipient = CareRecipient(**data, consent_at=now, consent_by=user.id, created_by=user.id)
     session.add(recipient)
     await session.flush()
@@ -155,6 +164,32 @@ async def patch_recipient(
     result = _out(recipient, role)
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
+    return result
+
+
+@router.patch("/{rid}/checklists", response_model=ChecklistsOut)
+async def patch_checklists(
+    rid: uuid.UUID, body: ChecklistsPatch, member: Member, session: Session
+) -> ChecklistsOut:
+    """Отметки «Сделано» в чек-листах (ТЗ 8.25, 8.26).
+
+    Строка блокируется, чтобы два родственника не затёрли отметки друг друга.
+    """
+    recipient, _ = await _load_for_member(session, rid, member.user_id, for_update=True)
+    if body.home_checklist is not None:
+        recipient.home_checklist = {
+            **known_marks(recipient.home_checklist, HOME_CHECKLIST_KEYS),
+            **body.home_checklist,
+        }
+    if body.os_setup is not None:
+        recipient.os_setup = {**known_marks(recipient.os_setup, OS_SETUP_KEYS), **body.os_setup}
+    result = ChecklistsOut.model_validate(
+        {
+            "home_checklist": known_marks(recipient.home_checklist, HOME_CHECKLIST_KEYS),
+            "os_setup": known_marks(recipient.os_setup, OS_SETUP_KEYS),
+        }
+    )
+    await session.commit()
     return result
 
 

@@ -22,7 +22,7 @@ export function AlertsPage() {
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       const { data, error } = await api.GET("/api/recipients/{rid}/alerts", {
-        params: { path: { rid }, query: { kind, limit: 20, before: pageParam, lang } }, signal,
+        params: { path: { rid }, query: { kind: kind ? [kind] : undefined, limit: 20, before: pageParam, lang } }, signal,
       });
       if (error || !data) throw new Error("alerts");
       return data;

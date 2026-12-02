@@ -102,6 +102,28 @@ export interface paths {
         patch: operations["patch_recipient_api_recipients__rid__patch"];
         trace?: never;
     };
+    "/api/recipients/{rid}/checklists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Checklists
+         * @description Отметки «Сделано» в чек-листах (ТЗ 8.25, 8.26).
+         *
+         *     Строка блокируется, чтобы два родственника не затёрли отметки друг друга.
+         */
+        patch: operations["patch_checklists_api_recipients__rid__checklists_patch"];
+        trace?: never;
+    };
     "/api/recipients/{rid}/pairing-code": {
         parameters: {
             query?: never;
@@ -307,6 +329,28 @@ export interface paths {
          * @description Отметка «был в приложении»; с координатами — точка, трек и геозона (ТЗ 8.9.2).
          */
         post: operations["heartbeat_api_device_heartbeat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/checkin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Checkin
+         * @description Утренняя отметка «Я в порядке» (ТЗ 8.19).
+         *
+         *     Повтор из outbox ничего не портит: остаётся самое позднее нажатие.
+         */
+        post: operations["checkin_api_device_checkin_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1304,6 +1348,42 @@ export interface components {
             clock_test_id: string;
             /** Total */
             total: number;
+        };
+        /**
+         * CheckinIn
+         * @description `POST /device/checkin` — «Я в порядке» (ТЗ 8.19).
+         */
+        CheckinIn: {
+            /**
+             * Client Ts
+             * @description Время нажатия на телефоне (outbox)
+             */
+            client_ts?: string | null;
+        };
+        /** ChecklistsOut */
+        ChecklistsOut: {
+            /** Home Checklist */
+            home_checklist: {
+                [key: string]: boolean;
+            };
+            /** Os Setup */
+            os_setup: {
+                [key: string]: boolean;
+            };
+        };
+        /**
+         * ChecklistsPatch
+         * @description `PATCH /recipients/{rid}/checklists`: меняются только переданные пункты (ТЗ 10.3).
+         */
+        ChecklistsPatch: {
+            /** Home Checklist */
+            home_checklist?: {
+                [key: string]: boolean;
+            } | null;
+            /** Os Setup */
+            os_setup?: {
+                [key: string]: boolean;
+            } | null;
         };
         /**
          * ClockInput
@@ -2935,6 +3015,20 @@ export interface components {
              */
             checkin_deadline: string;
             /**
+             * Home Checklist
+             * @description Пункты безопасности дома (ТЗ 8.25)
+             */
+            home_checklist: {
+                [key: string]: boolean;
+            };
+            /**
+             * Os Setup
+             * @description Настроенные функции телефона (ТЗ 8.26)
+             */
+            os_setup: {
+                [key: string]: boolean;
+            };
+            /**
              * Signal Level
              * @enum {string}
              */
@@ -3984,6 +4078,41 @@ export interface operations {
             };
         };
     };
+    patch_checklists_api_recipients__rid__checklists_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChecklistsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistsOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     create_pairing_code_api_recipients__rid__pairing_code_post: {
         parameters: {
             query?: never;
@@ -4338,6 +4467,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HeartbeatOut"];
                 };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    checkin_api_device_checkin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckinIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Ошибка API */
             default: {
@@ -5137,7 +5297,8 @@ export interface operations {
     list_alerts_api_recipients__rid__alerts_get: {
         parameters: {
             query?: {
-                kind?: ("sos" | "lost" | "fall" | "geofence_exit" | "geofence_return" | "missed_reminder" | "decline" | "clock_drop" | "checkin_missed" | "lost_found" | "acute_change" | "observation_flag" | "mood_flag") | null;
+                /** @description Один или несколько типов: `?kind=sos&kind=fall` (история на «Безопасности») */
+                kind?: ("sos" | "lost" | "fall" | "geofence_exit" | "geofence_return" | "missed_reminder" | "decline" | "clock_drop" | "checkin_missed" | "lost_found" | "acute_change" | "observation_flag" | "mood_flag")[] | null;
                 limit?: number;
                 before?: string | null;
                 lang?: "ru" | "ky";

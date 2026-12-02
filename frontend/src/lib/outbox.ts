@@ -11,7 +11,8 @@ export type OutboxRequest =
   | { kind: "finishSession"; sessionId: string; body: Schemas["SessionFinish"] }
   | { kind: "heartbeat"; body: Schemas["HeartbeatIn"] }
   | { kind: "sos"; body: Schemas["SosIn"] }
-  | { kind: "fall"; body: Schemas["FallIn"] };
+  | { kind: "fall"; body: Schemas["FallIn"] }
+  | { kind: "checkin"; body: Schemas["CheckinIn"] };
 
 interface OutboxEntry {
   id: number;
@@ -65,6 +66,8 @@ const apiSender: Sender = async (request, token) => {
       return resultFor((await api.POST("/api/device/sos", { ...options, body: request.body })).response.status);
     case "fall":
       return resultFor((await api.POST("/api/device/fall", { ...options, body: request.body })).response.status);
+    case "checkin":
+      return resultFor((await api.POST("/api/device/checkin", { ...options, body: request.body })).response.status);
   }
 };
 

@@ -165,15 +165,18 @@ async def list_alerts(
     rid: uuid.UUID,
     member: Member,
     session: Session,
-    kind: AlertKind | None = None,
+    kind: Annotated[
+        list[AlertKind] | None,
+        Query(description="Один или несколько типов: `?kind=sos&kind=fall` (история на «Безопасности»)"),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=ALERT_PAGE_MAX)] = ALERT_PAGE_DEFAULT,
     before: Annotated[str | None, Query(max_length=100)] = None,
     lang: Lang = "ru",
 ) -> AlertPage:
     recipient = await _recipient(session, rid)
     query = select(Alert).where(Alert.recipient_id == rid)
-    if kind is not None:
-        query = query.where(Alert.kind == kind)
+    if kind:
+        query = query.where(Alert.kind.in_(set(kind)))
     if before is not None:
         moment, row_id = _parse_cursor(before)
         if row_id is None:

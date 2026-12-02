@@ -23,6 +23,8 @@ export const recipientFixture: Schemas["RecipientOut"] = {
   fall_detection_enabled: false,
   checkin_enabled: false,
   checkin_deadline: "09:00:00",
+  home_checklist: {},
+  os_setup: {},
   signal_level: "watch",
   last_seen_at: null,
   created_at: "2026-01-01T00:00:00Z",

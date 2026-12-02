@@ -98,7 +98,7 @@ async def test_full_pairing_flow(env) -> None:
         "wears_glasses": WIZARD.get("wears_glasses", False),
         "hearing_aid": WIZARD.get("hearing_aid", False),
         "show_results_to_elder": False,
-        "checkin_enabled": False,
+        "checkin_enabled": WIZARD["support_level"] != "supervised",  # ТЗ 8.19
         "checkin_deadline": "11:00:00",
         "checked_in_today": False,
         "fall_detection_enabled": False,

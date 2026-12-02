@@ -14,13 +14,22 @@ from app.errors import AppError, ErrorResponse
 from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
-from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
+from app.schemas.devices import (
+    CheckinIn,
+    DeviceMe,
+    HeartbeatIn,
+    HeartbeatOut,
+    PairedRecipient,
+    PairIn,
+    PairOut,
+)
 from app.schemas.location import FallIn, SosIn, SosOut
 from app.security import hash_token, new_token
 from app.services import geofence
 from app.services.location import apply_point, lock_recipient, raise_fall, raise_sos
 from app.services.messages import device_messages
 from app.services.relatives import device_relatives
+from app.services.reminders import CLIENT_TS_MAX_AGE
 from app.services.sessions import next_check_in_days, practiced_today, screenings_done
 from app.services.telegram import deliver
 
@@ -211,6 +220,34 @@ async def heartbeat(
     await session.commit()
     await deliver(session, request.app.state.telegram, messages)
     return HeartbeatOut(geofence_state=geofence_state)  # type: ignore[arg-type]
+
+
+@router.post("/checkin", status_code=204, response_class=Response)
+async def checkin(body: CheckinIn, device: CurrentDevice, session: Session) -> Response:
+    """Утренняя отметка «Я в порядке» (ТЗ 8.19).
+
+    Повтор из outbox ничего не портит: остаётся самое позднее нажатие.
+    """
+    now = datetime.now(UTC)
+    # Нажатие без сети приходит позже: правдоподобное время с телефона, иначе — время сервера.
+    # Вчерашнее нажатие сегодняшнюю отметку не засчитает: она считается с 05:00 местного.
+    plausible = body.client_ts is not None and now - CLIENT_TS_MAX_AGE <= body.client_ts <= now
+    at = body.client_ts if plausible and body.client_ts is not None else now
+    recipient = await lock_recipient(session, device.recipient_id)
+    if recipient is None:
+        raise _device_unauthorized()
+    recipient.last_checkin_at = max(recipient.last_checkin_at or at, at)
+    recipient.last_seen_at = max(recipient.last_seen_at or now, now)
+    device_id = await session.scalar(
+        update(Device)
+        .where(Device.id == device.device_id, Device.revoked_at.is_(None))
+        .values(last_seen_at=func.greatest(Device.last_seen_at, now))
+        .returning(Device.id)
+    )
+    if device_id is None:
+        raise _device_unauthorized()
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.post("/sos", response_model=SosOut, status_code=201)

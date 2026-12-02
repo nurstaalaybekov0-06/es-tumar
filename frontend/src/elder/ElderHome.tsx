@@ -9,6 +9,7 @@ import { cn } from "@/ui/cn";
 
 import { ElderLanguageSwitch } from "./ElderLanguageSwitch";
 import { ElderLayout } from "./ElderLayout";
+import { CheckinCard } from "./home/CheckinCard";
 import { FamilyNotes } from "./home/FamilyNotes";
 import { localClock, localDate, localIsoDate, partOfDay, safeTimeZone } from "./home/time";
 import { NextReminderCard } from "./reminders/NextReminderCard";
@@ -116,6 +117,17 @@ export function HomeScreen({ me, profileUpdatedAt, refreshProfile, reminders, re
           {t("safety.farFromHome")}
         </BigLink>
       )}
+
+      <CheckinCard
+        recipientId={me.id}
+        now={now}
+        zone={zone}
+        enabled={me.checkin_enabled}
+        deadline={me.checkin_deadline}
+        checkedInToday={me.checked_in_today}
+        profileAt={profileUpdatedAt ? new Date(profileUpdatedAt) : undefined}
+        simple={simple}
+      />
 
       <FamilyNotes messages={me.messages} simple={simple} />
 

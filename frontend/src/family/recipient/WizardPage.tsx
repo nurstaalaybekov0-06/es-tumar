@@ -125,9 +125,14 @@ export function WizardPage() {
         // Шаг 7 — вне формы мастера: у карточки своя форма.
         <div className="mt-6 flex flex-col gap-8">
           <p className="max-w-prose text-lg">{t("family.wizard.setupText")}</p>
-          <Link to={`/family/${rid}/reminders`} className="w-fit font-semibold text-lake underline underline-offset-4">
-            {t("family.wizard.setupReminder")}
-          </Link>
+          <div className="flex flex-col gap-3">
+            <Link to={`/family/${rid}/safety`} className="w-fit font-semibold text-lake underline underline-offset-4">
+              {t("family.wizard.setupHome")}
+            </Link>
+            <Link to={`/family/${rid}/reminders`} className="w-fit font-semibold text-lake underline underline-offset-4">
+              {t("family.wizard.setupReminder")}
+            </Link>
+          </div>
           <section aria-labelledby="wizard-card" className="flex flex-col gap-4">
             <h2 id="wizard-card" className="text-xl font-semibold">{t("family.card.title")}</h2>
             <p className="max-w-prose text-ink-muted">{t("family.card.lead")}</p>
