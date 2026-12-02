@@ -57,7 +57,9 @@ async def _profile(session: Session, user: AuthUser) -> Profile:
 
 
 async def _out(session: Session, profile: Profile, user: AuthUser) -> MeOut:
-    linked = await session.scalar(select(TelegramLink.user_id).where(TelegramLink.user_id == user.id))
+    linked = await session.scalar(
+        select(TelegramLink.user_id).where(TelegramLink.user_id == user.id, TelegramLink.chat_id > 0)
+    )
     return MeOut(
         id=profile.id,
         full_name=profile.full_name,

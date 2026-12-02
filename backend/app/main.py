@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -74,8 +73,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logging.basicConfig(level=settings.LOG_LEVEL)
     for logger_name in ("uvicorn.access", "uvicorn.asgi"):
         logging.getLogger(logger_name).addFilter(_without_invite_tokens)
-    # httpx пишет URL запроса на INFO, а в URL Bot API — токен бота.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # HTTP-клиент может писать URL и заголовки, а в URL Bot API — токен бота.
+    for logger_name in ("httpx", "httpcore"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -102,19 +102,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         storage=app.state.storage,
                     )
                 )
-            bot = await _start_bot(app, settings)
+            bot = None
             try:
+                bot = await _start_bot(app, settings)
                 yield
             finally:
-                for task in (scheduler, bot):
-                    if task is not None:
-                        task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await task
+                tasks = [task for task in (scheduler, bot) if task is not None]
+                for task in tasks:
+                    task.cancel()
+                for result in await asyncio.gather(*tasks, return_exceptions=True):
+                    if isinstance(result, Exception):
+                        logger.error("BACKGROUND_TASK_FAILED %s", type(result).__name__)
         finally:
-            if isinstance(app.state.telegram, BotApi):
-                await app.state.telegram.aclose()
-            await engine.dispose()
+            try:
+                if isinstance(app.state.telegram, BotApi):
+                    await app.state.telegram.aclose()
+            finally:
+                await engine.dispose()
 
     app = FastAPI(
         title="Эс API",

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from itertools import count
+from string import Formatter
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -15,6 +19,9 @@ import pytest
 from app.db import create_engine, create_sessionmaker
 from app.i18n.telegram import BOT, DELAYED_NOTE, TEMPLATES, render
 from app.main import create_app
+from app.middleware import MAX_JSON_BODY
+from app.models import CareRecipient, TelegramLink
+from app.schemas.dashboard import IndexOut, MedicationOut
 from app.security import hash_token
 from app.services import telegram_bot
 from app.services.telegram import (
@@ -37,7 +44,8 @@ OWNER = uuid.uuid4()
 MEMBER = uuid.uuid4()
 SECRET = "webhook-secret_1"
 BOT_TOKEN = "123456:SECRET-bot-token"
-TZ = ZoneInfo("Asia/Bishkek")
+WEBHOOK_HEADERS = {"X-Telegram-Bot-Api-Secret-Token": SECRET}
+MESSAGE_IDS = count(1)
 
 
 class FakeTelegram:
@@ -64,8 +72,9 @@ class FakeTelegram:
 
 
 def update(
-    chat_id: int, text: str, *, chat_type: str = "private", language: str = "ru", uid: int = 1
+    chat_id: int, text: str, *, chat_type: str = "private", language: str = "ru", uid: int | None = None
 ) -> dict:
+    uid = next(MESSAGE_IDS) if uid is None else uid
     return {
         "update_id": uid,
         "message": {
@@ -133,7 +142,7 @@ async def test_bot_api_errors_hide_token() -> None:
             "sendMessage": {
                 "ok": False,
                 "error_code": 429,
-                "description": "Too Many",
+                "description": f"Request uses {BOT_TOKEN}",
                 "parameters": {"retry_after": 7},
             }
         }
@@ -141,6 +150,8 @@ async def test_bot_api_errors_hide_token() -> None:
     with pytest.raises(TelegramApiError) as limited:
         await api.send_message(1, "x")
     assert limited.value.code == 429 and limited.value.retry_after == 7
+    assert BOT_TOKEN not in str(limited.value)
+    await api.aclose()
 
     def broken(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"cannot connect to {request.url}")
@@ -150,6 +161,25 @@ async def test_bot_api_errors_hide_token() -> None:
         await down.send_message(1, "x")
     assert BOT_TOKEN not in str(failed.value) and failed.value.__cause__ is None
     assert failed.value.__suppress_context__
+    await down.aclose()
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (502, {"ok": True, "result": []}),
+        (200, {"ok": False, "parameters": [BOT_TOKEN], "error_code": BOT_TOKEN}),
+        (200, {"ok": True, "result": 123}),
+    ],
+)
+async def test_bot_api_rejects_bad_poll_response(status: int, body: dict) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TelegramApiError) as exc:
+            await BotApi(BOT_TOKEN, client=client).get_updates(None)
+    assert BOT_TOKEN not in str(exc.value)
 
 
 def test_create_sender_by_mode() -> None:
@@ -175,6 +205,7 @@ def test_parse_command_and_ago() -> None:
 
 def test_texts_keys_and_gender_neutral() -> None:
     assert set(BOT["ru"]) == set(BOT["ky"]) and set(DELAYED_NOTE) == {"ru", "ky"}
+    assert set(TEMPLATES["ru"]) == set(TEMPLATES["ky"])
     # Все типы из ТЗ 8.8.4 (падение — два варианта: нет ответа и «Нужна помощь»).
     assert {
         "sos",
@@ -197,12 +228,21 @@ def test_texts_keys_and_gender_neutral() -> None:
     } <= set(TEMPLATES["ru"])
     for lang in ("ru", "ky"):
         for text in [*TEMPLATES[lang].values(), *BOT[lang].values()]:
-            assert "(а)" not in text and "(ла)" not in text, text
+            assert all(ending not in text for ending in ("(а)", "(ла)", "(ась)")), text
+    for translations in (TEMPLATES, BOT):
+        for key, text in translations["ru"].items():
+            assert {field for _, field, _, _ in Formatter().parse(text) if field is not None} == {
+                field for _, field, _, _ in Formatter().parse(translations["ky"][key]) if field is not None
+            }
+    assert "Телефон нашедшего: не указан" in render("ru", "lost_found", name="Апа", params={})
 
 
 def test_delayed_note() -> None:
     now = datetime.now(UTC)
     assert is_delayed(now - timedelta(minutes=6), now)
+    assert not is_delayed(now - timedelta(minutes=5), now)
+    assert is_delayed(now - timedelta(minutes=5, microseconds=1), now)
+    assert not is_delayed(now + timedelta(minutes=5), now)
     assert not is_delayed(now - timedelta(minutes=4), now) and not is_delayed(None, now)
     text = render("ru", "geofence_return", name="Апа", params={}, delayed=True)
     assert text == "✅ Апа: снова в безопасной зоне.\n(отправлено с задержкой: нет интернета)"
@@ -210,6 +250,7 @@ def test_delayed_note() -> None:
 
 async def test_polling_deletes_webhook_and_advances_offset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(telegram_bot, "POLL_RETRY_MIN_S", 0)
+    monkeypatch.setattr(telegram_bot, "POLL_MIN_INTERVAL_S", 0)
     calls: list[tuple[str, int | None]] = []
     handled: list[int] = []
     done = asyncio.Event()
@@ -226,7 +267,7 @@ async def test_polling_deletes_webhook_and_advances_offset(monkeypatch: pytest.M
                 self.failed = True
                 raise TelegramApiError("getUpdates", None, "ConnectError")
             if offset is None:
-                return [update(1, "/help", uid=10), update(1, "/help", uid=11)]
+                return [update(1, "/help", uid=11), {"update_id": True}, update(1, "/help", uid=10)]
             done.set()
             await asyncio.Event().wait()
             return []
@@ -242,6 +283,31 @@ async def test_polling_deletes_webhook_and_advances_offset(monkeypatch: pytest.M
         await task
     assert calls == [("deleteWebhook", None), ("getUpdates", None), ("getUpdates", None), ("getUpdates", 12)]
     assert handled == [10, 11]
+
+
+async def test_polling_retries_webhook_removal_and_yields_on_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        calls.append(method)
+        if len(calls) <= 2:
+            return httpx.Response(429, json={"ok": False, "parameters": {"retry_after": 9}})
+        return httpx.Response(200, json={"ok": True, "result": True if method == "deleteWebhook" else []})
+
+    async def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(telegram_bot.asyncio, "sleep", fake_sleep)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(asyncio.CancelledError):
+            await run_polling(BotApi(BOT_TOKEN, client), None, FakeTelegram(), frontend_url="http://x")  # type: ignore[arg-type]
+    assert calls == ["deleteWebhook", "deleteWebhook", "deleteWebhook", "getUpdates"]
+    assert sleeps[:2] == [9, 9]
+    assert 0 < sleeps[2] <= telegram_bot.POLL_MIN_INTERVAL_S
 
 
 async def test_webhook_mode_sets_webhook_on_startup() -> None:
@@ -261,13 +327,150 @@ async def test_webhook_mode_sets_webhook_on_startup() -> None:
     assert json.loads(requests[0].content)["url"] == "https://api.es.kg/api/telegram/webhook"
 
 
+async def test_polling_lifespan_cancels_task_before_closing_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def polling(*args: object, **kwargs: object) -> None:
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr("app.main.run_polling", polling)
+    app = create_app(make_settings(TELEGRAM_MODE="polling", TELEGRAM_BOT_TOKEN=BOT_TOKEN))
+    api = app.state.telegram
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(started.wait(), 1)
+        assert not api._client.is_closed
+    assert stopped.is_set() and api._client.is_closed
+
+
+async def test_webhook_start_logs_only_safe_error(caplog: pytest.LogCaptureFixture) -> None:
+    app = create_app(
+        make_settings(TELEGRAM_MODE="webhook", TELEGRAM_BOT_TOKEN=BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET=SECRET)
+    )
+    await app.state.telegram.aclose()
+    app.state.telegram, _ = mock_api(
+        {"setWebhook": {"ok": False, "error_code": 400, "description": f"{BOT_TOKEN} {SECRET}"}}
+    )
+    with caplog.at_level(logging.INFO):
+        async with app.router.lifespan_context(app):
+            pass
+    assert "TELEGRAM_SET_WEBHOOK_FAILED setWebhook: 400 Bot API error" in caplog.messages
+    assert BOT_TOKEN not in caplog.text and SECRET not in caplog.text
+
+
 async def test_webhook_rejects_wrong_secret() -> None:
-    for configured, header in ((SECRET, None), (SECRET, "wrong"), ("", "")):
-        app = create_app(make_settings(TELEGRAM_WEBHOOK_SECRET=configured))
+    for mode, configured, header in (
+        ("webhook", SECRET, None),
+        ("webhook", SECRET, "wrong"),
+        ("webhook", "", SECRET),
+        ("polling", SECRET, SECRET),
+    ):
+        app = create_app(make_settings(TELEGRAM_MODE=mode, TELEGRAM_WEBHOOK_SECRET=configured))
         async with client_for(app) as c:
             headers = {} if header is None else {"X-Telegram-Bot-Api-Secret-Token": header}
             resp = await c.post("/api/telegram/webhook", json=update(1, "/help"), headers=headers)
         assert resp.status_code == 401
+
+
+async def test_webhook_validates_stream_and_acks_processing_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = create_app(make_settings(TELEGRAM_MODE="webhook", TELEGRAM_WEBHOOK_SECRET=SECRET))
+    app.state.sessionmaker = None
+    processor = AsyncMock(side_effect=RuntimeError(BOT_TOKEN))
+    monkeypatch.setattr("app.api.telegram.process_update", processor)
+
+    async def oversized() -> AsyncIterator[bytes]:
+        yield b" " * MAX_JSON_BODY
+        yield b"x"
+
+    async with client_for(app) as c:
+        for invalid in (b"[1]", b'{"update_id":true}', b"{", b"[" * 2000):
+            resp = await c.post("/api/telegram/webhook", content=invalid, headers=WEBHOOK_HEADERS)
+            assert resp.status_code == 400
+        resp = await c.post("/api/telegram/webhook", content=oversized(), headers=WEBHOOK_HEADERS)
+        assert resp.status_code == 413 and resp.json()["code"] == "PAYLOAD_TOO_LARGE"
+        resp = await c.post("/api/telegram/webhook", content=oversized())
+        assert resp.status_code == 401
+        processor.assert_not_awaited()
+        resp = await c.post("/api/telegram/webhook", json=update(1, "/help"), headers=WEBHOOK_HEADERS)
+    processor.assert_awaited_once()
+    assert resp.status_code == 200 and resp.json() == {"ok": True}
+    assert "TELEGRAM_WEBHOOK_FAILED RuntimeError" in caplog.messages and BOT_TOKEN not in caplog.text
+
+
+async def test_group_commands_return_before_reading_links() -> None:
+    session = AsyncMock(spec_set=[])
+    sender = FakeTelegram()
+    for command in ("/start private-link-token", "/status", "/where", "/stop", "/report"):
+        upd = update(-100, command, chat_type="supergroup")
+        await telegram_bot.handle_update(session, sender, upd, now=datetime.now(UTC), frontend_url="http://x")
+    assert sender.texts(-100) == [BOT["ru"]["private_only"]] * 5
+    assert sender.locations == [] and sender.documents == []
+
+
+async def test_stale_stop_and_status_do_not_operate_on_new_link() -> None:
+    session = AsyncMock()
+    session.scalar.return_value = TelegramLink(user_id=MEMBER, chat_id=42, start_message_id=100)
+    sender = FakeTelegram()
+    for text in ("/stop", "/status", "/where", "/start token"):
+        upd = update(42, text, uid=99)
+        await telegram_bot.handle_update(session, sender, upd, now=datetime.now(UTC), frontend_url="http://x")
+    assert session.scalar.await_count == 4
+    assert session.execute.await_count == 2  # только блокировки /stop и /start
+    session.commit.assert_not_awaited()
+    assert sender.sent == [] and sender.locations == []
+
+
+async def test_status_branches_and_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = AsyncMock()
+    monkeypatch.setattr(
+        telegram_bot,
+        "load_medication",
+        AsyncMock(return_value=MedicationOut(today=[], adherence_7d=None, adherence_30d=None)),
+    )
+    index = AsyncMock()
+    monkeypatch.setattr(telegram_bot, "load_index", index)
+    recipient = CareRecipient(display_name="Апа")
+    now = datetime.now(UTC)
+    for data, expected in (
+        ({"calculated": False}, BOT["ru"]["status_index_off"]),
+        ({"sessions_to_baseline": 3}, BOT["ru"]["status_index_collecting"]),
+        ({"sessions_to_baseline": 0}, BOT["ru"]["status_index_none"]),
+        (
+            {"baseline_ready": True, "value": 90.5, "trend": -2.5},
+            "Индекс «Эс»: 91, на 2 ниже, чем 4 недели назад",
+        ),
+    ):
+        index.return_value = IndexOut(
+            **(
+                {
+                    "calculated": True,
+                    "baseline_ready": False,
+                    "sessions_to_baseline": None,
+                    "value": None,
+                    "label": None,
+                    "trend": None,
+                    "domains": [],
+                    "points": [],
+                    "checks": [],
+                    "support_level_changed_at": None,
+                }
+                | data
+            )
+        )
+        assert (await telegram_bot._status(session, recipient, "ru", now)).endswith(expected)
+        index.assert_awaited_with(session, recipient, 90, now)
+    assert list(telegram_bot._status_messages(["а" * 2047] * 3)) == [
+        "а" * 2047 + "\n\n" + "а" * 2047,
+        "а" * 2047,
+    ]
 
 
 # --- с БД: привязка и команды ------------------------------------------------------------------------
@@ -278,6 +481,8 @@ async def env(clean_db: str) -> AsyncIterator[tuple[httpx.AsyncClient, str, str,
     app = create_app(
         make_settings(
             DATABASE_URL=clean_db,
+            TELEGRAM_MODE="webhook",
+            TELEGRAM_BOT_TOKEN=BOT_TOKEN,
             TELEGRAM_BOT_USERNAME="@EsKgBot",
             TELEGRAM_WEBHOOK_SECRET=SECRET,
             PUBLIC_FRONTEND_URL="https://es.example.app",
@@ -286,6 +491,7 @@ async def env(clean_db: str) -> AsyncIterator[tuple[httpx.AsyncClient, str, str,
     app.state.token_verifier = verifier()
     app.state.storage = FakeStorage()
     fake = FakeTelegram()
+    await app.state.telegram.aclose()
     app.state.telegram = fake
     async with app.router.lifespan_context(app), client_for(app) as c:
         rid, _ = await device_for(c, OWNER)
@@ -303,7 +509,7 @@ async def hook(c: httpx.AsyncClient, chat_id: int, text: str, **kw: object) -> N
     resp = await c.post(
         "/api/telegram/webhook",
         json=update(chat_id, text, **kw),  # type: ignore[arg-type]
-        headers={"X-Telegram-Bot-Api-Secret-Token": SECRET},
+        headers=WEBHOOK_HEADERS,
     )
     assert resp.status_code == 200 and resp.json() == {"ok": True}
 
@@ -350,14 +556,17 @@ async def test_start_links_chat_and_stop_unlinks(env) -> None:
     )
 
     token = await link_token(c, MEMBER)
-    await hook(c, 500, f"/start {token}", language="ru")
+    start_id = next(MESSAGE_IDS)
+    await hook(c, 500, f"/start {token}", language="ru", uid=start_id)
     assert fake.texts(500)[-1].startswith("Даяр!")  # язык профиля, а не Telegram
     assert await linked(c, MEMBER)
     rows = await sql(url, "select user_id, chat_id, username from telegram_links")
     assert [tuple(r) for r in rows] == [(MEMBER, 500, "fam")]
     # Повторная доставка того же /start — тот же ответ; из другого чата ссылка уже не работает.
-    await hook(c, 500, f"/start {token}")
+    await hook(c, 500, f"/start {token}", uid=start_id)
     assert fake.texts(500)[-1].startswith("Даяр!")
+    await hook(c, 500, f"/start {token}")
+    assert fake.texts(500)[-1].startswith("Шилтеменин мөөнөтү бүттү")
     await hook(c, 501, f"/start {token}")
     assert fake.texts(501)[-1].startswith("Ссылка устарела")
     await hook(c, 500, "/start")
@@ -395,20 +604,60 @@ async def test_relink_moves_chat_and_user(env) -> None:
     assert not await linked(c, MEMBER)
 
 
+async def test_concurrent_starts_consume_one_token_once(env) -> None:
+    c, url, _, fake = env
+    token = await link_token(c, OWNER)
+    start_id = next(MESSAGE_IDS)
+    await asyncio.gather(
+        hook(c, 710, f"/start {token}", uid=start_id),
+        hook(c, 710, f"/start {token}", uid=start_id),
+    )
+    assert len(fake.texts(710)) == 2 and all(t.startswith("Готово!") for t in fake.texts(710))
+    await hook(c, 711, f"/start {token}")
+    assert fake.texts(711)[-1].startswith("Ссылка устарела")
+    assert await sql(url, "select chat_id, start_message_id from telegram_links") == [(710, start_id)]
+
+
+async def test_concurrent_links_to_same_chat_end_at_newest_start(env) -> None:
+    c, url, _, _ = env
+    first, second = await asyncio.gather(link_token(c, OWNER), link_token(c, MEMBER))
+    first_id, second_id = next(MESSAGE_IDS), next(MESSAGE_IDS)
+    await asyncio.gather(
+        hook(c, 712, f"/start {first}", uid=first_id),
+        hook(c, 712, f"/start {second}", uid=second_id),
+    )
+    assert await sql(url, "select user_id, start_message_id from telegram_links") == [(MEMBER, second_id)]
+    stop_id = next(MESSAGE_IDS)
+    await hook(c, 712, "/stop", uid=stop_id)
+    await hook(c, 712, f"/start {await link_token(c, OWNER)}")
+    await hook(c, 712, "/stop", uid=stop_id)
+    assert await linked(c, OWNER)
+
+
 async def test_delete_link_from_cabinet(env) -> None:
-    c, _, _, _ = env
+    c, _, _, fake = env
     await hook(c, 800, f"/start {await link_token(c, OWNER)}")
     assert await linked(c, OWNER)
+    pending = await link_token(c, OWNER)
     resp = await c.delete("/api/telegram/link", headers=auth_header(OWNER))
     assert resp.status_code == 204 and not await linked(c, OWNER)
+    await hook(c, 800, f"/start {pending}")
+    assert fake.texts(800)[-1].startswith("Ссылка устарела") and not await linked(c, OWNER)
     assert (await c.delete("/api/telegram/link")).status_code == 401
 
 
-async def test_status_command(env) -> None:
+async def test_status_command(env, monkeypatch: pytest.MonkeyPatch) -> None:
     c, url, rid, fake = env
+    now = datetime(2026, 7, 10, 1, tzinfo=UTC)  # 9 июля у подопечного
+    local_tz = ZoneInfo("America/New_York")
+    monkeypatch.setattr("app.api.telegram.utcnow", lambda: now)
     await hook(c, 900, f"/start {await link_token(c, OWNER)}")
     await sql(
-        url, "update care_recipients set last_seen_at = now() - interval '12 minutes' where id = :r", r=rid
+        url,
+        "update care_recipients set last_seen_at = :seen, timezone = :tz where id = :r",
+        seen=now - timedelta(minutes=12),
+        tz=local_tz.key,
+        r=rid,
     )
     reminder = (
         await sql(
@@ -419,8 +668,14 @@ async def test_status_command(env) -> None:
             u=OWNER,
         )
     )[0][0]
-    midnight = datetime.combine(datetime.now(TZ).date(), datetime.min.time(), TZ)
-    for minutes, status in ((1, "confirmed"), (2, "confirmed"), (3, "missed"), (4, "pending")):
+    midnight = datetime.combine(now.astimezone(local_tz).date(), datetime.min.time(), local_tz)
+    for minutes, status in (
+        (-1, "confirmed"),
+        (1, "confirmed"),
+        (2, "confirmed"),
+        (3, "missed"),
+        (4, "pending"),
+    ):
         await sql(
             url,
             "insert into reminder_events (reminder_id, recipient_id, scheduled_for, status) "
@@ -434,7 +689,7 @@ async def test_status_command(env) -> None:
         "insert into index_snapshots (recipient_id, day, value, domains, metrics_used, baseline_ready) "
         "values (:r, :d, :v, '{}', '{}', true)"
     )
-    yesterday = datetime.now(TZ).date() - timedelta(days=1)
+    yesterday = midnight.date() - timedelta(days=1)
     await sql(url, snapshot, r=rid, d=yesterday, v=91.6)
     await sql(url, snapshot, r=rid, d=yesterday - timedelta(days=28), v=97.2)
     await hook(c, 900, "/status")
@@ -482,6 +737,21 @@ async def test_where_and_report_commands(env) -> None:
     assert "https://es.example.app/family" in fake.texts(902)[-1]
 
 
+async def test_status_and_where_do_not_show_another_circle(env) -> None:
+    c, url, _, fake = env
+    foreign_rid, _ = await device_for(c, uuid.uuid4())
+    await sql(url, "update care_recipients set display_name = 'Другой круг' where id = :r", r=foreign_rid)
+    await sql(
+        url, "insert into location_pings (recipient_id, lat, lng) values (:r, 42.1, 74.1)", r=foreign_rid
+    )
+    await hook(c, 909, f"/start {await link_token(c, OWNER)}")
+    await hook(c, 909, "/status")
+    assert fake.texts(909)[-1].startswith("👤 Апа\n") and "Другой круг" not in fake.texts(909)[-1]
+    await hook(c, 909, "/where")
+    assert fake.texts(909)[-1] == "📍 Апа: местоположение ещё не передавалось."
+    assert fake.locations == []
+
+
 async def test_help_and_group_messages(env) -> None:
     c, _, _, fake = env
     await hook(c, 903, "что умеешь?")
@@ -491,6 +761,25 @@ async def test_help_and_group_messages(env) -> None:
     assert fake.texts(-100) == []
     await hook(c, -100, "/help@EsKgBot", chat_type="group")
     assert fake.texts(-100)[-1].startswith("Команды:")
+
+
+async def test_shared_chat_cannot_consume_token_or_receive_notifications(env) -> None:
+    c, url, rid, fake = env
+    await sql(url, "insert into telegram_links (user_id, chat_id) values (:u, -100)", u=MEMBER)
+    assert not await linked(c, MEMBER)
+    token = await link_token(c, OWNER)
+    await hook(c, -100, f"/start {token}", chat_type="group")
+    await hook(c, -100, "/status", chat_type="group")
+    assert fake.texts(-100) == [BOT["ru"]["private_only"]] * 2
+
+    engine = create_engine(make_settings(DATABASE_URL=url))
+    try:
+        async with create_sessionmaker(engine)() as session:
+            assert await deliver(session, fake, [Outgoing(uuid.UUID(rid), "checkin_missed")]) == 0
+    finally:
+        await engine.dispose()
+    await hook(c, 908, f"/start {token}")
+    assert await linked(c, OWNER)
 
 
 async def test_webhook_survives_handler_error(env, monkeypatch: pytest.MonkeyPatch) -> None:

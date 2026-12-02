@@ -74,6 +74,9 @@ it("выдаёт ссылку на бота, ждёт привязки и пок
   const open = screen.getByRole("link", { name: "Открыть Telegram" });
   expect(open).toHaveAttribute("href", "https://t.me/EsKgBot?start=abc");
   expect(open).toHaveAttribute("target", "_blank");
+  expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  expect(open).toHaveAccessibleDescription(/в новой вкладке или в приложении/);
+  expect(open).toHaveFocus();
   expect(screen.getByText("Ждём подтверждения в Telegram…")).toBeInTheDocument();
   await advance(3_000);
   expect(screen.queryByText("Telegram подключён — уведомления приходят туда")).toBeNull();
@@ -132,10 +135,36 @@ it("сообщает, что бот не настроен", async () => {
   expect(screen.getByText("Бот пока не настроен на сервере. Попробуйте позже")).toBeInTheDocument();
 });
 
+it("сохраняет ссылку при временной ошибке опроса и восстанавливается", async () => {
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
+    if (request.method === "POST") {
+      return Response.json({
+        deep_link: "https://t.me/EsKgBot?start=abc",
+        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+      }, { status: 201 });
+    }
+    reads++;
+    if (reads === 2) return Response.json({ code: "ERROR", detail: "offline" }, { status: 503 });
+    return Response.json(me(reads >= 3));
+  }));
+  renderAccount();
+  await advance(25);
+  fireEvent.click(screen.getByRole("button", { name: "Подключить Telegram" }));
+  await advance(3_025);
+  expect(screen.getByText("Не удалось проверить подключение. Пробуем ещё раз…")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Открыть Telegram" })).toBeInTheDocument();
+  await advance(3_000);
+  expect(screen.getByText("Telegram подключён — уведомления приходят туда")).toBeInTheDocument();
+});
+
 it("отключает Telegram", async () => {
+  let attempts = 0;
   let linked = true;
   const fetcher = vi.fn(async (request: Request) => {
     if (request.method === "DELETE") {
+      attempts++;
+      if (attempts === 1) return Response.json({ code: "ERROR", detail: "failed" }, { status: 503 });
       linked = false;
       return new Response(null, { status: 204 });
     }
@@ -145,6 +174,9 @@ it("отключает Telegram", async () => {
   renderAccount();
   await advance(25);
   expect(screen.getByText(/\/status — как дела/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Отключить Telegram" }));
+  await advance(25);
+  expect(screen.getByRole("alert")).toHaveTextContent("Не удалось отключить. Попробуйте ещё раз");
   fireEvent.click(screen.getByRole("button", { name: "Отключить Telegram" }));
   await advance(25);
   expect(fetcher.mock.calls.some(([request]) => request.method === "DELETE" && new URL(request.url).pathname === "/api/telegram/link")).toBe(true);

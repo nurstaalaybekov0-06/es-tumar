@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, type Schemas } from "@/api/client";
@@ -19,21 +19,16 @@ export function TelegramPanel({ linked }: { linked: boolean }) {
   const queryClient = useQueryClient();
   const { sessionSignal } = useAuth();
   const titleId = useId();
-  const link = useMutation({
-    mutationFn: async () => {
-      const { data, error } = await api.POST("/api/telegram/link-token", { signal: sessionSignal });
-      if (error || !data) throw new Error(error?.code ?? "link");
-      return data;
-    },
-  });
   const unlink = useMutation({
     mutationFn: async () => {
       const { error } = await api.DELETE("/api/telegram/link", { signal: sessionSignal });
       if (error) throw new Error("unlink");
     },
     onSuccess: async () => {
-      link.reset();
-      await queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+      if (sessionSignal?.aborted) return;
+      await queryClient.cancelQueries({ queryKey: meQuery.queryKey });
+      if (sessionSignal?.aborted) return;
+      queryClient.setQueryData(meQuery.queryKey, (data) => data && { ...data, telegram_linked: false });
     },
   });
 
@@ -51,29 +46,56 @@ export function TelegramPanel({ linked }: { linked: boolean }) {
             {t("family.telegram.unlink")}
           </Button>
         </>
-      ) : link.data ? (
-        <LinkAttempt key={link.submittedAt} link={link.data} onNewLink={() => link.mutate()} />
       ) : (
-        <>
-          <p>{t("family.telegram.lead")}</p>
-          {link.isError && (
-            <ErrorState message={t(link.error.message === "TELEGRAM_UNAVAILABLE" ? "family.telegram.unavailable" : "family.telegram.error")} />
-          )}
-          <Button onClick={() => link.mutate()} disabled={link.isPending} aria-busy={link.isPending}>
-            {t(link.isPending ? "common.loading" : "family.telegram.connect")}
-          </Button>
-        </>
+        <TelegramConnect />
       )}
     </section>
   );
 }
 
+function TelegramConnect() {
+  const { t } = useTranslation();
+  const { sessionSignal } = useAuth();
+  const link = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await api.POST("/api/telegram/link-token", { signal: sessionSignal });
+      if (error || !data || !Number.isFinite(Date.parse(data.expires_at))) {
+        throw new Error(error?.code ?? "link");
+      }
+      return data;
+    },
+  });
+  if (link.data) {
+    return <LinkAttempt key={link.data.deep_link} link={link.data} onNewLink={() => link.mutate()} />;
+  }
+  return (
+    <>
+      <p>{t("family.telegram.lead")}</p>
+      {link.isError && (
+        <ErrorState message={t(link.error.message === "TELEGRAM_UNAVAILABLE" ? "family.telegram.unavailable" : "family.telegram.error")} />
+      )}
+      <Button onClick={() => link.mutate()} disabled={link.isPending} aria-busy={link.isPending}>
+        {t(link.isPending ? "common.loading" : "family.telegram.connect")}
+      </Button>
+    </>
+  );
+}
+
 function LinkAttempt({ link, onNewLink }: { link: Schemas["LinkTokenOut"]; onNewLink: () => void }) {
   const { t, i18n } = useTranslation();
+  const stepId = useId();
+  const openLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => openLink.current?.focus(), []);
   const deadline = Date.parse(link.expires_at);
   const expired = useExpired(deadline);
   // Пока ссылка жива, проверяем привязку: бот отвечает в Telegram, кабинет узнаёт об этом из `/api/me`.
-  const me = useQuery({ ...meQuery, refetchInterval: expired ? false : POLL_MS, refetchIntervalInBackground: true });
+  const me = useQuery({
+    ...meQuery,
+    enabled: !expired,
+    refetchInterval: expired ? false : POLL_MS,
+    refetchIntervalInBackground: true,
+    retry: false,
+  });
   const expires = new Intl.DateTimeFormat(i18n.language === "ky" ? ["ky-KG", "ru-RU"] : "ru-RU", {
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(deadline);
@@ -89,10 +111,10 @@ function LinkAttempt({ link, onNewLink }: { link: Schemas["LinkTokenOut"]; onNew
   return (
     <>
       <ol className="list-decimal space-y-2 pl-5">
-        <li>{t("family.telegram.steps.one")}</li>
+        <li id={stepId}>{t("family.telegram.steps.one")}</li>
         <li>{t("family.telegram.steps.two")}</li>
       </ol>
-      <a href={link.deep_link} target="_blank" rel="noopener noreferrer" className={buttonClass({})}>
+      <a ref={openLink} href={link.deep_link} target="_blank" rel="noopener noreferrer" aria-describedby={stepId} className={buttonClass({})}>
         {t("family.telegram.open")}
       </a>
       <p className="text-sm text-ink-muted">{t("family.telegram.expires", { time: expires })}</p>

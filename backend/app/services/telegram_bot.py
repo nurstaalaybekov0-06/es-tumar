@@ -9,27 +9,29 @@ import asyncio
 import logging
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from math import floor
 
-from sqlalchemy import delete, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.family.dashboard import load_index, load_medication
+from app.api.family.dashboard import DEFAULT_INDEX_DAYS, load_index, load_medication
 from app.i18n.findings import LANGS, Lang
 from app.i18n.telegram import bot_text
 from app.models import CareCircleMember, CareRecipient, LocationPing, Profile, TelegramLink, TelegramLinkToken
 from app.security import hash_token
-from app.services.telegram import BotApi, TelegramApiError, TelegramSender
+from app.services.telegram import MAX_MESSAGE_LENGTH, BotApi, TelegramApiError, TelegramSender
 
 logger = logging.getLogger(__name__)
 
 LINK_TOKEN_BYTES = 16  # `start` в deep link — не больше 64 символов A-Za-z0-9_- (ТЗ 4.1)
 LINK_TOKEN_TTL = timedelta(minutes=15)  # ТЗ 8.8.2
-STATUS_INDEX_DAYS = 30  # окно для последнего значения индекса в `/status`
+TELEGRAM_LINK_LOCK_ID = 43  # отдельная транзакционная блокировка, не блокировка тика (42)
 POLL_RETRY_MIN_S = 2
 POLL_RETRY_MAX_S = 60
+POLL_MIN_INTERVAL_S = 1
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _COMMAND_RE = re.compile(r"^/([A-Za-z0-9_]+)(?:@\w+)?(?:\s+(.*))?$", re.DOTALL)
 
@@ -37,10 +39,16 @@ _COMMAND_RE = re.compile(r"^/([A-Za-z0-9_]+)(?:@\w+)?(?:\s+(.*))?$", re.DOTALL)
 @dataclass(frozen=True)
 class Incoming:
     chat_id: int
+    message_id: int
     text: str
     private: bool
     username: str | None
     language: str | None
+
+
+def update_id(update: dict) -> int | None:
+    value = update.get("update_id")
+    return value if type(value) is int and 0 < value < 2**63 - 1 else None
 
 
 def parse_update(update: dict) -> Incoming | None:
@@ -50,15 +58,22 @@ def parse_update(update: dict) -> Incoming | None:
         return None
     chat = message.get("chat")
     text = message.get("text")
-    if not isinstance(chat, dict) or not isinstance(chat.get("id"), int) or not isinstance(text, str):
+    message_id = message.get("message_id")
+    if not isinstance(chat, dict) or not isinstance(text, str):
+        return None
+    chat_id = chat.get("id")
+    if type(chat_id) is not int or not -(2**52) < chat_id < 2**52 or chat_id == 0:
+        return None
+    if type(message_id) is not int or not 0 < message_id < 2**63:
         return None
     sender = message.get("from") if isinstance(message.get("from"), dict) else {}
     username = sender.get("username")
     language = sender.get("language_code")
     return Incoming(
-        chat_id=chat["id"],
+        chat_id=chat_id,
+        message_id=message_id,
         text=text.strip(),
-        private=chat.get("type") == "private",
+        private=chat_id > 0 and chat.get("type") == "private",
         username=username if isinstance(username, str) else None,
         language=language if isinstance(language, str) else None,
     )
@@ -100,6 +115,24 @@ class _Chat:
     lang: Lang
 
 
+async def lock_link_changes(session: AsyncSession) -> None:
+    """Сериализует выдачу, использование и отзыв ссылок во всех процессах приложения."""
+    await session.execute(select(func.pg_advisory_xact_lock(TELEGRAM_LINK_LOCK_ID)))
+
+
+async def discard_unused_tokens(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(
+        delete(TelegramLinkToken).where(
+            TelegramLinkToken.user_id == user_id, TelegramLinkToken.used_at.is_(None)
+        )
+    )
+
+
+async def unlink_user(session: AsyncSession, user_id: uuid.UUID) -> None:
+    await session.execute(delete(TelegramLink).where(TelegramLink.user_id == user_id))
+    await discard_unused_tokens(session, user_id)
+
+
 async def handle_update(
     session: AsyncSession, sender: TelegramSender, update: dict, *, now: datetime, frontend_url: str
 ) -> None:
@@ -108,15 +141,24 @@ async def handle_update(
     if message is None:
         return
     command = parse_command(message.text)
-    if command is None and not message.private:
-        return  # в группах бот отвечает только на команды
+    name, arg = command or ("help", "")
+    if not message.private:
+        if command is not None:
+            key = "help" if name == "help" else "private_only"
+            await sender.send_message(message.chat_id, bot_text(guess_lang(message.language), key))
+        return
+
+    if (name == "start" and arg) or name == "stop":
+        # Читать текущую привязку надо после блокировки, в том числе при повторном /start.
+        await lock_link_changes(session)
     link = await session.scalar(select(TelegramLink).where(TelegramLink.chat_id == message.chat_id))
+    if link is not None and link.start_message_id is not None and message.message_id < link.start_message_id:
+        return  # поздняя доставка сообщения, пришедшего до текущей привязки
     locale = None
     if link is not None:
         locale = await session.scalar(select(Profile.locale).where(Profile.id == link.user_id))
     chat = _Chat(message, link, _lang(locale, guess_lang(message.language)))
     cabinet = f"{frontend_url.rstrip('/')}/family"
-    name, arg = command or ("help", "")
 
     if name == "start":
         if arg:
@@ -127,8 +169,7 @@ async def handle_update(
         if link is None:
             text = bot_text(chat.lang, "not_linked", url=f"{cabinet}/account")
         else:
-            await session.execute(delete(TelegramLink).where(TelegramLink.chat_id == message.chat_id))
-            await session.commit()
+            await unlink_user(session, link.user_id)
             text = bot_text(chat.lang, "stopped")
     elif name in ("status", "where", "report"):
         if link is None:
@@ -141,7 +182,11 @@ async def handle_update(
             if not recipients:
                 text = bot_text(chat.lang, "no_recipients", url=cabinet)
             elif name == "status":
-                text = "\n\n".join([await _status(session, r, chat.lang, now) for r in recipients])
+                blocks = [await _status(session, r, chat.lang, now) for r in recipients]
+                await session.commit()
+                for text in _status_messages(blocks):
+                    await sender.send_message(message.chat_id, text)
+                return
             else:
                 await _where(session, sender, chat, recipients, now)
                 return
@@ -154,7 +199,7 @@ async def handle_update(
 async def _link(session: AsyncSession, chat: _Chat, token: str, now: datetime, account_url: str) -> str:
     """`/start <token>`: привязать чат к пользователю кабинета (ТЗ 8.8.2)."""
     invalid = bot_text(chat.lang, "link_invalid", url=account_url)
-    if not _TOKEN_RE.match(token):
+    if not _TOKEN_RE.fullmatch(token):
         return invalid
     row = await session.scalar(
         select(TelegramLinkToken).where(TelegramLinkToken.token_hash == hash_token(token)).with_for_update()
@@ -165,9 +210,13 @@ async def _link(session: AsyncSession, chat: _Chat, token: str, now: datetime, a
     locale = await session.scalar(select(Profile.locale).where(Profile.id == user_id))
     lang = _lang(locale, chat.lang)
     if row.used_at is not None:
-        # Telegram может доставить `/start` повторно — тот же чат получает тот же ответ.
-        same = chat.link is not None and chat.link.user_id == user_id
-        return bot_text(lang, "linked") if same else invalid
+        # Тот же Telegram message получает подтверждение, пока эта привязка действует.
+        replay = (
+            chat.link is not None
+            and chat.link.user_id == user_id
+            and chat.link.start_message_id == chat.message.message_id
+        )
+        return bot_text(lang, "linked") if replay else invalid
     row.used_at = now
     # Один чат — один пользователь, один пользователь — один чат (ТЗ 9, `telegram_links`).
     await session.execute(
@@ -175,12 +224,14 @@ async def _link(session: AsyncSession, chat: _Chat, token: str, now: datetime, a
             or_(TelegramLink.user_id == user_id, TelegramLink.chat_id == chat.message.chat_id)
         )
     )
-    session.add(TelegramLink(user_id=user_id, chat_id=chat.message.chat_id, username=chat.message.username))
-    try:
-        await session.commit()
-    except IntegrityError:
-        await session.rollback()  # параллельная привязка того же чата
-        return bot_text(chat.lang, "error")
+    session.add(
+        TelegramLink(
+            user_id=user_id,
+            chat_id=chat.message.chat_id,
+            username=chat.message.username,
+            start_message_id=chat.message.message_id,
+        )
+    )
     return bot_text(lang, "linked")
 
 
@@ -211,23 +262,33 @@ async def _status(session: AsyncSession, recipient: CareRecipient, lang: Lang, n
     else:
         lines.append(bot_text(lang, "status_meds_none"))
 
-    index = await load_index(session, recipient, STATUS_INDEX_DAYS, now)
+    index = await load_index(session, recipient, DEFAULT_INDEX_DAYS, now)
     if not index.calculated:
         lines.append(bot_text(lang, "status_index_off"))
-    elif not index.baseline_ready:
-        lines.append(bot_text(lang, "status_index_collecting"))
-    elif index.value is None:
-        lines.append(bot_text(lang, "status_index_none"))
+    elif not index.baseline_ready or index.value is None:
+        collecting = not index.baseline_ready and index.sessions_to_baseline != 0
+        lines.append(bot_text(lang, "status_index_collecting" if collecting else "status_index_none"))
     else:
-        value = round(index.value)
+        value = floor(index.value + 0.5)  # то же округление, что в карточке кабинета
         if index.trend is None:
             lines.append(bot_text(lang, "status_index", value=value))
         else:
-            delta = round(index.trend)
+            delta = floor(index.trend + 0.5)
             key = "trend_up" if delta > 0 else "trend_down" if delta < 0 else "trend_same"
             trend = bot_text(lang, key, delta=abs(delta))
             lines.append(bot_text(lang, "status_index_trend", value=value, trend=trend))
     return "\n".join(lines)
+
+
+def _status_messages(blocks: Iterable[str]) -> Iterator[str]:
+    text = ""
+    for block in blocks:
+        if text and len(text) + 2 + len(block) > MAX_MESSAGE_LENGTH:
+            yield text
+            text = ""
+        text = f"{text}\n\n{block}" if text else block
+    if text:
+        yield text
 
 
 async def _where(
@@ -273,7 +334,7 @@ async def process_update(
     except Exception as exc:
         logger.warning("TELEGRAM_UPDATE_FAILED %s", type(exc).__name__)
         message = parse_update(update)
-        if message is not None and (message.private or parse_command(message.text)):
+        if message is not None and message.private and not isinstance(exc, TelegramApiError):
             try:
                 await sender.send_message(message.chat_id, bot_text(guess_lang(message.language), "error"))
             except Exception:
@@ -291,7 +352,9 @@ async def run_polling(
     webhook_deleted = False
     offset: int | None = None
     delay = POLL_RETRY_MIN_S
+    loop = asyncio.get_running_loop()
     while True:
+        started = loop.time()
         try:
             if not webhook_deleted:
                 await api.delete_webhook()
@@ -303,10 +366,15 @@ async def run_polling(
             delay = min(delay * 2, POLL_RETRY_MAX_S)
             continue
         delay = POLL_RETRY_MIN_S
-        for update in updates:
-            update_id = update.get("update_id")
-            if isinstance(update_id, int):
-                offset = update_id + 1
+        batch = {uid: update for update in updates if (uid := update_id(update)) is not None}
+        for uid in sorted(batch):
+            if offset is not None and uid < offset:
+                continue
             await process_update(
-                sessionmaker, sender, update, now=datetime.now(UTC), frontend_url=frontend_url
+                sessionmaker, sender, batch[uid], now=datetime.now(UTC), frontend_url=frontend_url
             )
+            offset = uid + 1
+        elapsed = loop.time() - started
+        if elapsed < POLL_MIN_INTERVAL_S:
+            # Быстрые ответы (включая пустые) не должны замыкать цикл без пауз.
+            await asyncio.sleep(POLL_MIN_INTERVAL_S - elapsed)
