@@ -75,7 +75,14 @@ def test_signal_notifications_are_gender_neutral_and_include_context_for_decline
         assert all(ending not in text for ending in ("(а)", "(ась)", "диагноз", "деменция"))
 
 
-async def test_telegram_off_logs_only_message_text(caplog) -> None:
+async def test_telegram_off_logs_send_without_personal_data(caplog) -> None:
     with caplog.at_level(logging.INFO, logger="app.services.telegram"):
-        await LogTelegramSender().send_message(123456789, "Тестовое сообщение")
-    assert caplog.messages == ["TELEGRAM_OFF Тестовое сообщение"]
+        sender = LogTelegramSender()
+        await sender.send_message(123456789, "Апа: 📍 42.87, 74.59")
+        await sender.send_location(123456789, 42.87, 74.59)
+        await sender.send_document(123456789, "Апа.pdf", b"PDF")
+    assert caplog.messages == [
+        "TELEGRAM_OFF message",
+        "TELEGRAM_OFF location",
+        "TELEGRAM_OFF document (3 bytes)",
+    ]

@@ -29,6 +29,7 @@ API_BASE = "https://api.telegram.org"
 POLL_TIMEOUT_S = 30  # long polling getUpdates (ТЗ 8.8.1)
 REQUEST_TIMEOUT_S = 10
 ALLOWED_UPDATES = ["message"]  # ТЗ 8.8.1
+MAX_MESSAGE_LENGTH = 4096  # предел текста `sendMessage`
 OUTBOX_DELAY_NOTE_AFTER = timedelta(minutes=5)  # ТЗ 10.6
 MAX_LOCATION_ACCURACY_M = 1500  # предел `horizontal_accuracy` в Bot API
 
@@ -46,10 +47,10 @@ class TelegramSender(Protocol):
 
 
 class LogTelegramSender:
-    """`TELEGRAM_MODE=off`: сообщение пишется в лог вместо отправки. Координаты в лог не попадают."""
+    """`TELEGRAM_MODE=off`: пишет в лог тип отправки без персональных данных (ТЗ 12)."""
 
     async def send_message(self, chat_id: int, text: str) -> None:
-        logger.info("TELEGRAM_OFF %s", text)
+        logger.info("TELEGRAM_OFF message")
 
     async def send_location(
         self, chat_id: int, lat: float, lng: float, accuracy_m: float | None = None
@@ -59,7 +60,7 @@ class LogTelegramSender:
     async def send_document(
         self, chat_id: int, filename: str, content: bytes, caption: str | None = None
     ) -> None:
-        logger.info("TELEGRAM_OFF document %s (%d bytes)", filename, len(content))
+        logger.info("TELEGRAM_OFF document (%d bytes)", len(content))
 
 
 class TelegramApiError(Exception):
@@ -103,21 +104,24 @@ class BotApi:
                 response = await self._client.post(
                     self._url + method, json=values, timeout=http_timeout or REQUEST_TIMEOUT_S
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
             # `from None`: в цепочке исключений httpx есть URL с токеном.
             raise TelegramApiError(method, None, type(exc).__name__) from None
         try:
             body = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             raise TelegramApiError(method, response.status_code, "invalid response") from None
-        if not isinstance(body, dict) or not body.get("ok"):
+        if not response.is_success or not isinstance(body, dict) or body.get("ok") is not True:
             body = body if isinstance(body, dict) else {}
-            retry = (body.get("parameters") or {}).get("retry_after")
+            parameters = body.get("parameters")
+            retry = parameters.get("retry_after") if isinstance(parameters, dict) else None
+            code = body.get("error_code")
+            # Telegram может повторить входные данные в ошибке. В логах нужен только код.
             raise TelegramApiError(
                 method,
-                body.get("error_code", response.status_code),
-                str(body.get("description", "")),
-                retry if isinstance(retry, int) else None,
+                code if type(code) is int and 100 <= code <= 599 else response.status_code,
+                "Bot API error",
+                retry if type(retry) is int and 0 < retry <= 2**31 - 1 else None,
             )
         return body.get("result")
 
@@ -148,12 +152,15 @@ class BotApi:
         )
 
     async def set_webhook(self, url: str, secret: str) -> None:
-        await self.call(
+        result = await self.call(
             "setWebhook", {"url": url, "secret_token": secret, "allowed_updates": ALLOWED_UPDATES}
         )
+        if result is not True:
+            raise TelegramApiError("setWebhook", None, "invalid result")
 
     async def delete_webhook(self) -> None:
-        await self.call("deleteWebhook")
+        if await self.call("deleteWebhook") is not True:
+            raise TelegramApiError("deleteWebhook", None, "invalid result")
 
     async def get_updates(self, offset: int | None, poll_s: int = POLL_TIMEOUT_S) -> list[dict]:
         result = await self.call(
@@ -161,7 +168,9 @@ class BotApi:
             {"offset": offset, "timeout": poll_s, "allowed_updates": ALLOWED_UPDATES},
             http_timeout=poll_s + REQUEST_TIMEOUT_S,
         )
-        return [u for u in result or [] if isinstance(u, dict)]
+        if not isinstance(result, list):
+            raise TelegramApiError("getUpdates", None, "invalid result")
+        return [u for u in result if isinstance(u, dict)]
 
 
 def create_sender(settings: Settings) -> TelegramSender:
@@ -209,7 +218,10 @@ async def deliver(session: AsyncSession, sender: TelegramSender, messages: list[
         .join(CareCircleMember, CareCircleMember.user_id == TelegramLink.user_id)
         .join(CareRecipient, CareRecipient.id == CareCircleMember.recipient_id)
         .outerjoin(Profile, Profile.id == TelegramLink.user_id)
-        .where(CareCircleMember.recipient_id.in_({m.recipient_id for m in messages}))
+        .where(
+            CareCircleMember.recipient_id.in_({m.recipient_id for m in messages}),
+            TelegramLink.chat_id > 0,  # только личные чаты, в том числе для старых привязок
+        )
         .order_by(TelegramLink.chat_id)
     )
     targets: dict[uuid.UUID, list[tuple[int, Lang, str]]] = defaultdict(list)

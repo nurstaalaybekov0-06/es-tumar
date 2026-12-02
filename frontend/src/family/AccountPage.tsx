@@ -27,12 +27,12 @@ export function AccountPage() {
       </h1>
       <p className="mt-2 text-ink-muted">{t("family.account.lead")}</p>
       <div className="mt-6">
-        {query.isPending ? (
-          <LoadingState nested text={t("common.loading")} />
-        ) : query.isError ? (
-          <ErrorState message={t("family.account.loadError")} actions={<Button onClick={() => void query.refetch()}>{t("common.retry")}</Button>} />
-        ) : (
+        {query.data ? (
           <AccountForm me={query.data} />
+        ) : query.isPending ? (
+          <LoadingState nested text={t("common.loading")} />
+        ) : (
+          <ErrorState message={t("family.account.loadError")} actions={<Button onClick={() => void query.refetch()}>{t("common.retry")}</Button>} />
         )}
       </div>
       <Button className="mt-8" variant="secondary" onClick={() => void signOut()}>

@@ -64,6 +64,7 @@ class TelegramLink(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False, unique=True)
     username: Mapped[str | None] = mapped_column(Text)
     linked_at: Mapped[datetime] = created_at_col()
+    start_message_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class TelegramLinkToken(Base):

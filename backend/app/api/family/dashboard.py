@@ -72,6 +72,7 @@ from app.services.sessions import next_check_in_days
 router = APIRouter(tags=["dashboard"])
 
 TREND_DAYS = 28  # стрелка тренда — относительно значения 4 недели назад
+DEFAULT_INDEX_DAYS = 90
 UNREAD_SEVERITIES = ("warning", "critical")
 RECENT_ALERTS = 5
 ALERT_PAGE_DEFAULT, ALERT_PAGE_MAX = 20, 100
@@ -306,7 +307,10 @@ async def load_index(session: AsyncSession, recipient: CareRecipient, days: int,
 
 @router.get("/recipients/{rid}/index", response_model=IndexOut)
 async def get_index(
-    rid: uuid.UUID, member: Member, session: Session, days: Annotated[int, Query(ge=1, le=365)] = 90
+    rid: uuid.UUID,
+    member: Member,
+    session: Session,
+    days: Annotated[int, Query(ge=1, le=365)] = DEFAULT_INDEX_DAYS,
 ) -> IndexOut:
     recipient = await _recipient(session, rid)
     return await load_index(session, recipient, days, datetime.now(UTC))
@@ -618,7 +622,7 @@ async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang 
             for a in alerts
             if a.acknowledged_at is None and a.severity in UNREAD_SEVERITIES
         ],
-        index=await load_index(session, recipient, 90, now),
+        index=await load_index(session, recipient, DEFAULT_INDEX_DAYS, now),
         medication=await load_medication(session, recipient, now),
         last_clock_test=LastClockOut(
             id=last_clock.id,
