@@ -28,6 +28,7 @@ from app.api.family import (
     dashboard,
     devices,
     index,
+    location,
     messages,
     observations,
     recipients,
@@ -184,6 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(reminders.router, prefix=API_PREFIX)
     app.include_router(messages.router, prefix=API_PREFIX)
     app.include_router(relatives.router, prefix=API_PREFIX)
+    app.include_router(location.router, prefix=API_PREFIX)
     app.include_router(internal.router, prefix=API_PREFIX)
     app.include_router(telegram.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:

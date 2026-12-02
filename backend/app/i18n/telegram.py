@@ -3,7 +3,8 @@
 Нейтрально по роду. Кыргызские тексты — черновик.
 
 Шаблоны SOS, падения, геозоны и карточки уже здесь, их отправку подключает фаза 5.
-`{where}` — готовая строка с адресом или координатами, точностью и временем (собирает вызывающий код).
+`{where}` — координаты, точность и время: собирается из `lat`, `lng`, `acc`, `time` в `params` (`WHERE`),
+если вызывающий не передал готовую строку `where`.
 """
 
 from __future__ import annotations
@@ -131,6 +132,20 @@ TEMPLATES: dict[Lang, dict[str, str]] = {
 }
 
 FINDER_PHONE_MISSING: dict[Lang, str] = {"ru": "не указан", "ky": "көрсөтүлгөн жок"}
+
+# `{where}` в SOS, падении и карточке: точка, точка без точности, нет координат.
+WHERE: dict[Lang, dict[str, str]] = {
+    "ru": {
+        "point": "{lat}, {lng} (точность ≈{acc} м), {time}",
+        "point_no_acc": "{lat}, {lng}, {time}",
+        "none": "координаты не переданы, {time}",
+    },
+    "ky": {
+        "point": "{lat}, {lng} (тактыгы ≈{acc} м), {time}",
+        "point_no_acc": "{lat}, {lng}, {time}",
+        "none": "координаттар берилген жок, {time}",
+    },
+}
 
 # Пометка для тревог из outbox телефона, пришедших позже 5 минут (ТЗ 10.6).
 DELAYED_NOTE: dict[Lang, str] = {
@@ -270,8 +285,23 @@ def render(lang: Lang, template: str, *, name: str, params: dict, delayed: bool 
     values.update(name=name, what=what, level=level)
     if not values.get("finder_phone"):
         values["finder_phone"] = FINDER_PHONE_MISSING[lang]
+    if "where" not in values:
+        values["where"] = where_text(lang, params)
     text = TEMPLATES[lang][template].format_map(values).rstrip()
     return f"{text}\n{DELAYED_NOTE[lang]}" if delayed else text
+
+
+def where_text(lang: Lang, params: dict) -> str:
+    """«42.87460, 74.56980 (точность ≈20 м), 14:05» или «координаты не переданы, 14:05»."""
+    lat, lng = params.get("lat"), params.get("lng")
+    values = _Values(time=params.get("time") or "—")
+    if not isinstance(lat, int | float) or not isinstance(lng, int | float):
+        return WHERE[lang]["none"].format_map(values)
+    values.update(lat=f"{lat:.5f}", lng=f"{lng:.5f}")
+    if isinstance(params.get("acc"), int | float):
+        values["acc"] = params["acc"]
+        return WHERE[lang]["point"].format_map(values)
+    return WHERE[lang]["point_no_acc"].format_map(values)
 
 
 def bot_text(lang: Lang, key: str, **params: object) -> str:

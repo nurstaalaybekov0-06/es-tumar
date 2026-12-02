@@ -304,9 +304,29 @@ export interface paths {
         put?: never;
         /**
          * Heartbeat
-         * @description Отметка «был в приложении»; координаты и геозона — задача 5.1 (ТЗ 8.9.2).
+         * @description Отметка «был в приложении»; с координатами — точка, трек и геозона (ТЗ 8.9.2).
          */
         post: operations["heartbeat_api_device_heartbeat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/sos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sos
+         * @description «Мне плохо» или «Я потерялся»: тревога `critical` и Telegram кругу с точкой (ТЗ 8.9.1).
+         */
+        post: operations["sos_api_device_sos_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -964,6 +984,23 @@ export interface paths {
         head?: never;
         /** Patch Relative */
         patch: operations["patch_relative_api_relatives__relative_id__patch"];
+        trace?: never;
+    };
+    "/api/recipients/{rid}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Location */
+        get: operations["get_location_api_recipients__rid__location_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/internal/tick": {
@@ -1916,6 +1953,47 @@ export interface components {
              * Format: date-time
              */
             expires_at: string;
+        };
+        /**
+         * LocationOut
+         * @description `GET /recipients/{rid}/location`: последняя точка, трек за период и настройки зоны.
+         */
+        LocationOut: {
+            last: components["schemas"]["LocationPointOut"] | null;
+            /**
+             * Points
+             * @description Трек по времени, старые первыми
+             */
+            points: components["schemas"]["LocationPointOut"][];
+            /**
+             * Geofence State
+             * @enum {string}
+             */
+            geofence_state: "unknown" | "inside" | "outside";
+            /** Geofence State Changed At */
+            geofence_state_changed_at: string | null;
+            /** Safe Zone Enabled */
+            safe_zone_enabled: boolean;
+            /** Safe Zone Radius M */
+            safe_zone_radius_m: number;
+            /** Home Lat */
+            home_lat: number | null;
+            /** Home Lng */
+            home_lng: number | null;
+        };
+        /** LocationPointOut */
+        LocationPointOut: {
+            /** Lat */
+            lat: number;
+            /** Lng */
+            lng: number;
+            /** Accuracy M */
+            accuracy_m: number | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
         };
         /** MeOut */
         MeOut: {
@@ -3070,6 +3148,36 @@ export interface components {
              */
             minutes: number;
         };
+        /**
+         * SosIn
+         * @description `kind`: `sos` — «Мне плохо», `lost` — «Я потерялся». Без координат тоже отправляется.
+         */
+        SosIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sos" | "lost";
+            /** Lat */
+            lat?: number | null;
+            /** Lng */
+            lng?: number | null;
+            /** Accuracy */
+            accuracy?: number | null;
+            /**
+             * Client Ts
+             * @description Время нажатия на телефоне; повтор из outbox с тем же временем не дублирует тревогу
+             */
+            client_ts?: string | null;
+        };
+        /** SosOut */
+        SosOut: {
+            /**
+             * Alert Id
+             * Format: uuid
+             */
+            alert_id: string;
+        };
         /** StrokeIn */
         StrokeIn: {
             /**
@@ -3911,6 +4019,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeartbeatOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sos_api_device_sos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SosIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SosOut"];
                 };
             };
             /** @description Ошибка API */
@@ -5540,6 +5681,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelativeOut"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_location_api_recipients__rid__location_get: {
+        parameters: {
+            query?: {
+                hours?: number;
+            };
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationOut"];
                 };
             };
             /** @description Ошибка API */

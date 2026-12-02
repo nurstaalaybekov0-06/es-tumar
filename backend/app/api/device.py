@@ -15,10 +15,14 @@ from app.middleware import MAX_JSON_BODY, BodySizeLimitRoute
 from app.models import CareRecipient, Device, PairingCode
 from app.ratelimit import device_pair_rate_limit
 from app.schemas.devices import DeviceMe, HeartbeatIn, HeartbeatOut, PairedRecipient, PairIn, PairOut
+from app.schemas.location import SosIn, SosOut
 from app.security import hash_token, new_token
+from app.services import geofence
+from app.services.location import apply_point, lock_recipient, raise_sos
 from app.services.messages import device_messages
 from app.services.relatives import device_relatives
 from app.services.sessions import next_check_in_days, practiced_today, screenings_done
+from app.services.telegram import deliver
 
 MORNING_START = time(5, 0)  # утренняя отметка считается с 05:00 местного (ТЗ 8.19)
 USER_AGENT_MAX = 300
@@ -177,19 +181,22 @@ async def device_consent(device: CurrentDevice, session: Session) -> Response:
 
 
 @router.post("/heartbeat", response_model=HeartbeatOut)
-async def heartbeat(body: HeartbeatIn, device: CurrentDevice, session: Session) -> HeartbeatOut:
-    """Отметка «был в приложении»; координаты и геозона — задача 5.1 (ТЗ 8.9.2)."""
+async def heartbeat(
+    body: HeartbeatIn, device: CurrentDevice, session: Session, request: Request
+) -> HeartbeatOut:
+    """Отметка «был в приложении»; с координатами — точка, трек и геозона (ТЗ 8.9.2)."""
     now = datetime.now(UTC)
     if (body.lat is None) != (body.lng is None):
         raise AppError(422, "VALIDATION_ERROR", "lat and lng must be set together")
-    geofence_state = await session.scalar(
-        update(CareRecipient)
-        .where(CareRecipient.id == device.recipient_id)
-        .values(last_seen_at=func.greatest(CareRecipient.last_seen_at, now))
-        .returning(CareRecipient.geofence_state)
-    )
-    if geofence_state is None:
+    recipient = await lock_recipient(session, device.recipient_id)
+    if recipient is None:
         raise _device_unauthorized()
+    recipient.last_seen_at = max(recipient.last_seen_at or now, now)
+    messages = []
+    if body.lat is not None and body.lng is not None:
+        point = geofence.Point(body.lat, body.lng, body.accuracy)
+        messages = await apply_point(session, recipient, point, now)
+    geofence_state = recipient.geofence_state
     device_id = await session.scalar(
         update(Device)
         .where(Device.id == device.device_id, Device.revoked_at.is_(None))
@@ -199,4 +206,22 @@ async def heartbeat(body: HeartbeatIn, device: CurrentDevice, session: Session) 
     if device_id is None:
         raise _device_unauthorized()
     await session.commit()
-    return HeartbeatOut(geofence_state=geofence_state)
+    await deliver(session, request.app.state.telegram, messages)
+    return HeartbeatOut(geofence_state=geofence_state)  # type: ignore[arg-type]
+
+
+@router.post("/sos", response_model=SosOut, status_code=201)
+async def sos(body: SosIn, device: CurrentDevice, session: Session, request: Request) -> SosOut:
+    """«Мне плохо» или «Я потерялся»: тревога `critical` и Telegram кругу с точкой (ТЗ 8.9.1)."""
+    now = datetime.now(UTC)
+    recipient = await lock_recipient(session, device.recipient_id)
+    if recipient is None:
+        raise _device_unauthorized()
+    point = None
+    if body.lat is not None and body.lng is not None:
+        point = geofence.Point(body.lat, body.lng, body.accuracy)
+    alert, messages = await raise_sos(session, recipient, body.kind, point, body.client_ts, now)
+    result = SosOut(alert_id=alert.id)
+    await session.commit()
+    await deliver(session, request.app.state.telegram, messages)
+    return result

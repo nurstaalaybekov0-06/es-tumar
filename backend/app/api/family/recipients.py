@@ -120,6 +120,15 @@ async def get_recipient(rid: uuid.UUID, user: CurrentUser, session: Session) -> 
     return _out(recipient, role)
 
 
+def _zone(recipient: CareRecipient) -> tuple:
+    return (
+        recipient.safe_zone_enabled,
+        recipient.home_lat,
+        recipient.home_lng,
+        recipient.safe_zone_radius_m,
+    )
+
+
 @router.patch("/{rid}", response_model=RecipientOut)
 async def patch_recipient(
     rid: uuid.UUID, body: RecipientChanges, member: Member, session: Session, request: Request
@@ -128,8 +137,16 @@ async def patch_recipient(
     if body.get("support_level", recipient.support_level) != recipient.support_level:
         # Смена режима отмечается на графике и в сессиях (ТЗ 8.6.3); система сама режим не меняет (ТЗ 8.16.1).
         recipient.support_level_changed_at = datetime.now(UTC)
+    zone_before = _zone(recipient)
     for field, value in body.items():
         setattr(recipient, field, value)
+    if _zone(recipient) != zone_before:
+        # Новый дом, радиус или включение зоны: прежнее «внутри/снаружи» больше не значит ничего,
+        # иначе первая же точка дала бы ложный возврат или пропустила выход (ТЗ 8.9.2).
+        recipient.geofence_state = "unknown"
+        recipient.geofence_state_changed_at = datetime.now(UTC)
+        recipient.outside_candidate_since = None
+        recipient.outside_candidate_count = 0
     messages = []
     if {"support_level", "education_years", "timezone"} & body.keys():
         # Режим скрывает тесты, образование определяет силу clock_drop, часовой пояс — ночные события.
