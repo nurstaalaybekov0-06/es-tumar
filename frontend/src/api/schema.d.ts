@@ -387,6 +387,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/device/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Today
+         * @description События напоминаний на сегодня по местному дню подопечного (ТЗ 10.6).
+         */
+        get: operations["today_api_device_today_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/reminder-events/{event_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm
+         * @description «Ичтим ✓» (ТЗ 8.7.4). Повтор ничего не меняет; отметка после эскалации — «с опозданием» у семьи.
+         */
+        post: operations["confirm_api_device_reminder_events__event_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/device/reminder-events/{event_id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Snooze
+         * @description «Позже (10 мин)»: срок эскалации всё равно считается от `scheduled_for` (ТЗ 8.7.4).
+         */
+        post: operations["snooze_api_device_reminder_events__event_id__snooze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -1056,6 +1116,14 @@ export interface components {
             thumbnail: string | null;
             context: components["schemas"]["SessionContextOut"] | null;
         };
+        /** ConfirmIn */
+        ConfirmIn: {
+            /**
+             * Client Ts
+             * @description Время нажатия на телефоне (outbox)
+             */
+            client_ts?: string | null;
+        };
         /** Detected */
         Detected: {
             circle: components["schemas"]["DetectedCircle"];
@@ -1233,6 +1301,60 @@ export interface components {
             created_at: string;
             /** Last Seen At */
             last_seen_at: string | null;
+        };
+        /** DeviceReminderEventOut */
+        DeviceReminderEventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "medication" | "meal" | "water" | "gas" | "custom";
+            /** Title */
+            title: string;
+            /** Dose Note */
+            dose_note: string | null;
+            /**
+             * Scheduled For
+             * Format: date-time
+             */
+            scheduled_for: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "notified" | "confirmed" | "missed" | "skipped";
+            /** Snoozed Until */
+            snoozed_until: string | null;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Requires Confirmation */
+            requires_confirmation: boolean;
+            /**
+             * Photo Url
+             * @description Подписанная ссылка на фото (живёт ограниченное время)
+             */
+            photo_url: string | null;
+            /**
+             * Voice Url
+             * @description Подписанная ссылка на голос семьи
+             */
+            voice_url: string | null;
+        };
+        /** DeviceTodayOut */
+        DeviceTodayOut: {
+            /**
+             * Server Time
+             * Format: date-time
+             * @description Время сервера — телефон сверяет с ним свои часы
+             */
+            server_time: string;
+            /** Events */
+            events: components["schemas"]["DeviceReminderEventOut"][];
         };
         /** DomainOut */
         DomainOut: {
@@ -2579,6 +2701,14 @@ export interface components {
             /** Acute Window Until */
             acute_window_until: string | null;
         };
+        /** SnoozeIn */
+        SnoozeIn: {
+            /**
+             * Minutes
+             * @default 10
+             */
+            minutes: number;
+        };
         /** StrokeIn */
         StrokeIn: {
             /**
@@ -3601,6 +3731,168 @@ export interface operations {
             };
             /** @description Модель распознавания цифр не загружена */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    today_api_device_today_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceTodayOut"];
+                };
+            };
+            /** @description Нет или неверный X-Device-Token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    confirm_api_device_reminder_events__event_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceReminderEventOut"];
+                };
+            };
+            /** @description Нет или неверный X-Device-Token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Событие ещё не наступило */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ошибка API */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snooze_api_device_reminder_events__event_id__snooze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnoozeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceReminderEventOut"];
+                };
+            };
+            /** @description Нет или неверный X-Device-Token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Событие уже закрыто */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

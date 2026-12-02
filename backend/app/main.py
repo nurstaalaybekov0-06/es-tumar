@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import dev, device, device_sessions, internal, public, telegram
+from app.api import demo, dev, device, device_reminders, device_sessions, internal, public, telegram
 from app.api.deps import UserRateLimiter
 from app.api.family import (
     account,
@@ -158,6 +158,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(device.pair_router, prefix=API_PREFIX)
     app.include_router(device.router, prefix=API_PREFIX)
     app.include_router(device_sessions.router, prefix=API_PREFIX)
+    app.include_router(device_reminders.router, prefix=API_PREFIX)
     app.include_router(sessions.router, prefix=API_PREFIX)
     app.include_router(index.router, prefix=API_PREFIX)
     app.include_router(observations.router, prefix=API_PREFIX)
@@ -168,6 +169,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(telegram.router, prefix=API_PREFIX)
     if settings.DEV_TOOLS:
         app.include_router(dev.router, prefix=API_PREFIX)
+    if settings.DEMO_MODE:
+        # Без флага `/dev/*` отвечают 404 как несуществующий маршрут и не попадают в схему (ТЗ 10.1).
+        app.include_router(demo.router, prefix=API_PREFIX)
     return app
 
 
