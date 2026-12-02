@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { api, type Schemas } from "@/api/client";
 import { Button } from "@/ui/Button";
@@ -9,6 +9,7 @@ import { Checkbox } from "@/ui/Checkbox";
 import { Field } from "@/ui/Field";
 import { ErrorState } from "@/ui/states";
 
+import { CardWorkspace } from "../card/CardWorkspace";
 import { IqcodeForm } from "../observations/IqcodeForm";
 import { PairingPanel } from "./PairingPanel";
 import { AboutFields, PersonFields } from "./ProfileFields";
@@ -120,6 +121,20 @@ export function WizardPage() {
         <div className="mt-6">
           <IqcodeForm rid={rid} name={form.display_name.trim()} onDone={() => { setFillIq(false); go("setup"); }} onCancel={() => setFillIq(false)} />
         </div>
+      ) : step === "setup" && rid ? (
+        // Шаг 7 — вне формы мастера: у карточки своя форма.
+        <div className="mt-6 flex flex-col gap-8">
+          <p className="max-w-prose text-lg">{t("family.wizard.setupText")}</p>
+          <Link to={`/family/${rid}/reminders`} className="w-fit font-semibold text-lake underline underline-offset-4">
+            {t("family.wizard.setupReminder")}
+          </Link>
+          <section aria-labelledby="wizard-card" className="flex flex-col gap-4">
+            <h2 id="wizard-card" className="text-xl font-semibold">{t("family.card.title")}</h2>
+            <p className="max-w-prose text-ink-muted">{t("family.card.lead")}</p>
+            <CardWorkspace rid={rid} compact />
+          </section>
+          <Button size="lg" onClick={finish} className="self-start max-sm:w-full">{t("family.wizard.finish")}</Button>
+        </div>
       ) : (
       <form ref={fields} noValidate onSubmit={next} className="mt-6 flex flex-col gap-8">
         {step === "about" && (
@@ -165,7 +180,6 @@ export function WizardPage() {
             <Button size="lg" className="max-sm:w-full" onClick={() => setFillIq(true)}>{t("family.observations.fill")}</Button>
           </div>
         )}
-        {step === "setup" && <p className="max-w-prose text-lg">{t("family.wizard.setupText")}</p>}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center empty:hidden">
           {previous && (
@@ -186,10 +200,6 @@ export function WizardPage() {
           ) : step === "questionnaire" ? (
             <Button variant="quiet" onClick={() => go("setup")} className="self-start">
               {t("family.wizard.postpone")}
-            </Button>
-          ) : step === "setup" ? (
-            <Button size="lg" onClick={finish} className="max-sm:w-full sm:ml-auto">
-              {t("family.wizard.skip")}
             </Button>
           ) : (
             <Button type="submit" size="lg" className="max-sm:w-full sm:ml-auto" disabled={(step === "consent" && !consent) || create.isPending}>

@@ -41,6 +41,8 @@ export const routes: RouteObject[] = [
       { path: "/", loader: homeLoader, element: <Landing /> },
       { path: "/privacy", element: <Privacy /> },
       { path: "/test", element: <GuestTestPage /> },
+      // Страница нашедшего — отдельный лёгкий чанк: открывается у незнакомого человека на мобильном интернете.
+      { path: "/found/:token", lazy: () => import("@/public/found/FoundPage").then((m) => ({ Component: m.FoundPage })) },
       {
         lazy: family.root,
         children: [
@@ -91,6 +93,7 @@ export const routes: RouteObject[] = [
                     path: "relatives",
                     lazy: () => import("@/family/relatives/RelativesPage").then((m) => ({ Component: m.RelativesPage })),
                   },
+                  { path: "card", lazy: () => import("@/family/card/CardPage").then((m) => ({ Component: m.CardPage })) },
                   {
                     path: "settings",
                     lazy: () => import("@/family/recipient/SettingsPage").then((m) => ({ Component: m.SettingsPage })),

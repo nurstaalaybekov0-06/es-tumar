@@ -1,7 +1,13 @@
 // Проверка результата `npm run build`: Service Worker, манифест, иконки (ТЗ 14.2).
-// Лимиты размеров бандлов (ТЗ 13) добавляются сюда в фазе 9.
+// Лимиты размеров бандлов (ТЗ 13) добавляются сюда в фазе 9; страница нашедшего — уже сейчас (задача 5.5).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
+
+/** Страница нашедшего открывается у незнакомого человека на мобильном интернете (ТЗ 8.17.2, 13). */
+const FOUND_PAGE_GZIP_LIMIT = 60 * 1024;
+/** Тяжёлые модули, которых не должно быть в чанке страницы нашедшего. */
+const FOUND_PAGE_FORBIDDEN = /^(supabase|LineChart|ReferenceArea|ReferenceLine|leaflet|face-api|qrcode)/i;
 
 const dist = resolve(import.meta.dirname, "../dist");
 const errors = [];
@@ -23,6 +29,30 @@ if (need(supabaseChunk, "Supabase Auth не выделен в отдельный
   need(!html.includes(supabaseChunk), "index.html загружает Supabase Auth на лендинге");
   need(!sw.includes(supabaseChunk), "sw.js предзагружает Supabase Auth при запуске PWA");
 }
+
+// Чанк страницы нашедшего и всё, что он подтягивает сверх общего входного чанка.
+const entry = html.match(/<script type="module"[^>]*src="\/assets\/([^"]+\.js)"/)?.[1];
+const foundChunk = existsSync(assets) && readdirSync(assets).find((name) => /^FoundPage-.+\.js$/.test(name));
+if (need(entry, "index.html: не найден входной чанк") && need(foundChunk, "страница нашедшего не выделена в отдельный чанк")) {
+  const seen = new Set();
+  const queue = [foundChunk];
+  while (queue.length) {
+    const name = queue.pop();
+    if (seen.has(name) || name === entry) continue;
+    seen.add(name);
+    const code = readFileSync(resolve(assets, name), "utf8");
+    // Только статические импорты: динамические грузятся по действию, а не при открытии страницы.
+    for (const [, dep] of code.matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g)) queue.push(dep);
+  }
+  let gzip = 0;
+  for (const name of seen) {
+    need(!FOUND_PAGE_FORBIDDEN.test(name), `страница нашедшего тянет тяжёлый модуль ${name}`);
+    gzip += gzipSync(readFileSync(resolve(assets, name))).length;
+  }
+  need(gzip <= FOUND_PAGE_GZIP_LIMIT, `страница нашедшего: ${(gzip / 1024).toFixed(1)} КБ gzip > 60 КБ`);
+  console.log(`check-build: страница нашедшего ${(gzip / 1024).toFixed(1)} КБ gzip (${seen.size} чанков сверх входного)`);
+}
+
 const manifestPath = resolve(dist, "manifest.webmanifest");
 if (need(existsSync(manifestPath), "нет dist/manifest.webmanifest")) {
   const m = JSON.parse(readFileSync(manifestPath, "utf8"));

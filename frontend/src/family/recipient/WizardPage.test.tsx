@@ -156,7 +156,12 @@ describe("мастер «Добавить близкого» (ТЗ 6.1, зада
     expect(screen.getByRole("heading", { name: "Первый опросник для родственника" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Заполнить позже" }));
     expect(screen.getByRole("heading", { name: "Быстрая настройка" })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Пропустить" }));
+    // Шаг 7: карточка «Если я потерялся» прямо в мастере, напоминание — ссылкой в кабинет.
+    expect(screen.getByRole("heading", { name: "Карточка «Если я потерялся»" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Добавить первое напоминание" })).toHaveAttribute(
+      "href", `/family/${recipientFixture.id}/reminders`,
+    );
+    await user.click(screen.getByRole("button", { name: "Перейти к близкому" }));
     expect(router.state.location.pathname).toBe(`/family/${recipientFixture.id}`);
     await act(() => router.navigate(-1));
     expect(router.state.location.pathname).toBe("/family");
