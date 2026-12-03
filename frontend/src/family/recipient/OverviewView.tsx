@@ -5,6 +5,7 @@ import { Link } from "react-router";
 
 import { api, type Schemas } from "@/api/client";
 import { formatAgo } from "@/lib/time";
+import { ReportButton } from "@/family/report/ReportButton";
 import { Button, ButtonLink } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 
@@ -178,9 +179,12 @@ function SignalsCard({ signals, rid }: { signals: Schemas["SignalsOut"]; rid: st
             </li>
           ))}
         </ul>
-        <ButtonLink to={`/family/${rid}/next-steps`} size="lg" className={cn("self-start max-sm:w-full", signals.level === "urgent" && "bg-danger-hover hover:bg-danger-hover")} variant={signals.level === "urgent" ? "danger" : "primary"}>
-          {t("family.overview.nextSteps")}
-        </ButtonLink>
+        <div className="flex flex-wrap items-start gap-3">
+          <ButtonLink to={`/family/${rid}/next-steps`} size="lg" className={cn("max-sm:w-full", signals.level === "urgent" && "bg-danger-hover hover:bg-danger-hover")} variant={signals.level === "urgent" ? "danger" : "primary"}>
+            {t("family.overview.nextSteps")}
+          </ButtonLink>
+          <ReportButton rid={rid} />
+        </div>
       </div>
     </section>
   );

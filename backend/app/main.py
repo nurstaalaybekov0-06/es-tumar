@@ -36,6 +36,7 @@ from app.api.family import (
     recipients,
     relatives,
     reminders,
+    report,
     sessions,
     signals,
 )
@@ -189,6 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(relatives.router, prefix=API_PREFIX)
     app.include_router(location.router, prefix=API_PREFIX)
     app.include_router(id_cards.router, prefix=API_PREFIX)
+    app.include_router(report.router, prefix=API_PREFIX)
     app.include_router(found.view_router, prefix=API_PREFIX)
     app.include_router(found.notify_router, prefix=API_PREFIX)
     app.include_router(internal.router, prefix=API_PREFIX)

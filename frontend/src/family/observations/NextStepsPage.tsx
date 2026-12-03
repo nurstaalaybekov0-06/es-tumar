@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
 
 import { api, type Schemas } from "@/api/client";
+import { ReportButton } from "@/family/report/ReportButton";
 import { Markdown } from "@/lib/markdown";
 import { Button, ButtonLink } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -125,6 +126,11 @@ export function NextStepsPage() {
           <ButtonLink to={`/family/${rid}/settings`} variant="secondary" className="self-start">{t("family.nextSteps.toSettings")}</ButtonLink>
         </div>
       )}
+
+      <section className="flex flex-col gap-2 rounded-md border-2 border-lake bg-lake-soft p-4">
+        <p>{t("family.report.hint")}</p>
+        <ReportButton rid={rid} />
+      </section>
 
       {SECTIONS.map((name) => (
         <section key={name} className="rounded-md border border-line bg-paper p-4 sm:p-5">

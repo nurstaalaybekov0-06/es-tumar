@@ -19,7 +19,6 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import CurrentUser, Member, Session
 from app.api.device import _checked_in_today
-from app.api.family.signals import signals_view
 from app.errors import AppError, not_found
 from app.i18n.alerts import alert_text
 from app.i18n.findings import Lang, level_text, render_finding
@@ -69,6 +68,7 @@ from app.services.index.registry import DOMAINS
 from app.services.observations import config as obs_config
 from app.services.reminders import adherence, local_day_bounds
 from app.services.sessions import next_check_in_days
+from app.services.signal_view import signals_view
 
 router = APIRouter(tags=["dashboard"])
 
@@ -599,7 +599,7 @@ async def overview(rid: uuid.UUID, member: Member, session: Session, lang: Lang 
             last_checkin_at=recipient.last_checkin_at,
             checked_in_today=_checked_in_today(recipient, now),
         ),
-        signals=signals_view(recipient, stored, lang),
+        signals=signals_view(recipient, stored, lang, now),
         unread_alerts=[
             _alert_out(a, recipient, lang)
             for a in alerts

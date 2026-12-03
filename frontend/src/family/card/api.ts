@@ -4,6 +4,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { api, type Schemas } from "@/api/client";
 import { ApiFailure } from "@/family/reminders/api";
 import type { Language } from "@/i18n";
+import { saveBlob } from "@/lib/download";
 
 export type IdCard = Schemas["IdCardOut"];
 export type IdCardScan = Schemas["IdCardScanOut"];
@@ -46,18 +47,7 @@ export async function downloadCardPdf(rid: string, lang: Language): Promise<void
     parseAs: "blob",
   });
   if (!response.ok || !(data instanceof Blob)) throw new ApiFailure(response.status, "");
-  const url = URL.createObjectURL(data);
-  try {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "es-id-card.pdf";
-    document.body.append(link);
-    link.click();
-    link.remove();
-  } finally {
-    // Некоторые браузеры начинают скачивание асинхронно.
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }
+  saveBlob(data, "es-id-card.pdf");
 }
 
 /** Точка на карте OpenStreetMap — без ключей и трекеров. */

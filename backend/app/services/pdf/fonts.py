@@ -17,3 +17,5 @@ BOLD = "DejaVuSans-Bold"
 def register_fonts() -> None:
     for name in (REGULAR, BOLD):
         pdfmetrics.registerFont(TTFont(name, str(FONTS_DIR / f"{name}.ttf")))
+    # Курсива в DejaVu из assets нет: <i> в абзацах рисуется обычным начертанием.
+    pdfmetrics.registerFontFamily(REGULAR, normal=REGULAR, bold=BOLD, italic=REGULAR, boldItalic=BOLD)
