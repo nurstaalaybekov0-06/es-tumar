@@ -236,6 +236,17 @@ const apiIn = $('#apiUrl'), liveMsg = t => { $('#liveMsg').textContent = t; };
 apiIn.value = live?.api || (['localhost','127.0.0.1'].includes(location.hostname) ? 'http://localhost:8000/api' : '');
 const who = () => live ? live.name : 'Апа';
 const DEMO_PT = {lat:42.8746, lng:74.5698, accuracy:6};
+// Точка для тревоги: геопозиция этого устройства (браузер спросит разрешение), иначе демо-точка.
+function herePt(){
+  if (!navigator.geolocation) return Promise.resolve(DEMO_PT);
+  return new Promise(resolve => {
+    navigator.geolocation.getCurrentPosition(
+      p => { const pt = {lat:+p.coords.latitude.toFixed(6), lng:+p.coords.longitude.toFixed(6), accuracy:Math.min(Math.round(p.coords.accuracy||0), 100000)};
+             log(`GPS: ${pt.lat}, ${pt.lng} (±${pt.accuracy} м) — геопозиция этого устройства`, 'hw'); resolve(pt); },
+      () => { log('GPS: геопозиция недоступна — отправляем демо-точку', 'hw'); resolve(DEMO_PT); },
+      {enableHighAccuracy:true, timeout:8000, maximumAge:60000});
+  });
+}
 const nowIso = () => new Date().toISOString();
 const ts = iso => Date.parse(String(iso).replace(/(\.\d{3})\d+/, '$1'));
 function renderLive(){
@@ -500,9 +511,9 @@ async function fire(id){
     const kind = id === 'red' ? 'sos' : 'lost';
     status(`<strong>${id === 'red' ? '«Мне плохо»' : '«Я потерялся»'}</strong> — отправляем семье…`);
     log(`GPIO${id === 'red' ? 25 : 26}: удержание 2 с → тревога`, 'hw');
-    await Promise.all([pulse(id), gpsFix()]);
+    const [, , pt] = await Promise.all([pulse(id), gpsFix(), herePt()]);
     await beep(1);
-    const res = await sendToServer('POST', '/device/sos', {kind, ...DEMO_PT, client_ts:nowIso()}, '201 Created');
+    const res = await sendToServer('POST', '/device/sos', {kind, ...pt, client_ts:nowIso()}, '201 Created');
     if (!res.ok) return failed();
     tg(kind === 'sos' ? `🆘 ${who()}: сигнал «Мне плохо». 📍 точка на карте. Позвоните прямо сейчас.`
                       : `🆘 ${who()}: сигнал «Не могу найти дорогу». 📍 точка на карте. Позвоните прямо сейчас.`, res.real);
@@ -578,8 +589,8 @@ async function endFall(resp){
   if (!st.fall) return; st.fall = null;
   if (resp === 'confirmed_ok') await pulse('green');
   if (resp === 'needs_help') await pulse('red');
-  await gpsFix();
-  const res = await sendToServer('POST', '/device/fall', {response:resp, peak_g:3.4, ...DEMO_PT, client_ts:nowIso()}, '201 Created');
+  const [, pt] = await Promise.all([gpsFix(), herePt()]);
+  const res = await sendToServer('POST', '/device/fall', {response:resp, peak_g:3.4, ...pt, client_ts:nowIso()}, '201 Created');
   if (!res.ok){ failed(); tumble = 0; idleTrace(); lock(false); return; }
   if (resp === 'no_response') tg(`🚨 ${who()}: возможное падение, на проверку не было ответа 30 секунд. 📍 точка на карте.`, res.real);
   if (resp === 'needs_help') tg(`🚨 ${who()}: возможное падение, на проверке выбрано «Нужна помощь». 📍 точка на карте.`, res.real);
