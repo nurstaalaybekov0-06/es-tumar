@@ -22,6 +22,7 @@ describe("Vercel SPA (ТЗ 14.2)", () => {
     "/models/weights.json",
     "/audio/ky/chime.mp3",
     "/scene/speech-scene.png",
+    "/demo/tumar-3d.html",
   ])("%s не переписывается на HTML", (path) => {
     expect(rewrites.some(({ matches }) => matches.test(path))).toBe(false);
   });
